@@ -307,8 +307,11 @@ static void bc_free(struct bcall *bc)
 
 /*
  * The call's audio device: its slot's number, which src_alloc() and
- * play_alloc() read back. Set before its audio starts (the answer, or
- * the far end's SDP).
+ * play_alloc() read back. Set before its audio starts: for a call-in
+ * on the handset's answer; for a call out when the far end's SDP comes
+ * (UA_EVENT_CALL_REMOTE_SDP, emitted just before baresip starts the
+ * streams). ua_connect() does not allocate the call's audio in baresip
+ * 3.16: that happens when the INVITE's SDP is built, later (#5).
  */
 static void bc_device(struct bcall *bc)
 {
@@ -794,7 +797,9 @@ static void call_out(unsigned id, unsigned hs, unsigned line,
 	bc->line = line;
 	bc->ua = ua;
 	bc->out = 1;
-	bc_device(bc);
+	/* else UA_EVENT_CALL_REMOTE_SDP names it, before its audio starts */
+	if (call_audio(bc->call))
+		bc_device(bc);
 	calllog("outgoing", ua, number, NULL);
 	info("openDECTcell: call %u: DECT %u calls %s on Line %u\n", id, hs,
 	     number, line);
@@ -1476,6 +1481,14 @@ static void event_handler(enum ua_event ev, struct bevent *event, void *arg)
 	case UA_EVENT_CALL_INCOMING:
 		if (call && !bc)
 			call_in(bevent_get_ua(event), call);
+		break;
+	case UA_EVENT_CALL_REMOTE_SDP:
+		/*
+		 * A call out: its audio exists now and starts right after
+		 * this event, so name its device here (bc_device()).
+		 */
+		if (bc && bc->out)
+			bc_device(bc);
 		break;
 	case UA_EVENT_CALL_RINGING:
 	case UA_EVENT_CALL_PROGRESS:
