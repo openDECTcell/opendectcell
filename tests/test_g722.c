@@ -3,10 +3,8 @@
  * Tests for src/libopendectcell/dect_g722.c: the ITU-T G.722 encoder and decoder.
  * No hardware.
  *
- * These tests fix behaviour; they do not establish conformance on their own.
- * Conformance was checked separately against ffmpeg's independent G.722
- * implementation (tools/g722-crosscheck.sh) -- see the comment on
- * test_golden_bitstream for exactly what each kind of evidence covers.
+ * The following checks use generated inputs. For a sample-
+ * exact speech comparison with the ITU-T G.191 STL, run check-g722-stl.
  */
 #include "check.h"
 #include "../src/libopendectcell/dect_g722.h"
@@ -62,7 +60,7 @@ static void test_init(void)
 	memset(&st, 0xA5, sizeof(st));
 	dect_g722_init(&st);
 	CHECK_EQ(st.band[0].det, 32);
-	CHECK_EQ(st.band[1].det, 32);
+	CHECK_EQ(st.band[1].det, 8);
 	CHECK_EQ(st.band[0].nb, 0);
 	CHECK_EQ(st.band[1].nb, 0);
 	CHECK_EQ(st.band[0].s, 0);
@@ -259,17 +257,11 @@ static void test_streaming(void)
 	CHECK(memcmp(whole, parts, 400) == 0);
 }
 
-/*
- * Golden bitstream. This is a regression fence, not a conformance proof: it
- * locks in what this implementation produces today so a refactor cannot
- * silently change the wire format. Conformance rests on the separate
- * cross-check against ffmpeg's independent implementation, which decodes this
- * encoder's output to the same SNR as its own (tools/g722-crosscheck.sh).
- */
+/* First octets of make_signal(), checked with the G.191 mode-1 encoder. */
 static void test_golden_bitstream(void)
 {
 	static const uint8_t want[32] = {
-		0xF7, 0x14, 0x94, 0x20, 0x04, 0xA0, 0xA0, 0x20,
+		0xB7, 0x14, 0x94, 0x20, 0x04, 0xA0, 0xA0, 0x20,
 		0x20, 0xA7, 0x2F, 0x1D, 0x90, 0x0C, 0x0C, 0x8F,
 		0x19, 0x35, 0xAC, 0x29, 0x2A, 0xAF, 0x3B, 0x55,
 		0x90, 0x0F, 0xD1, 0x97, 0x3B, 0xF2, 0xAD, 0x2C
@@ -294,6 +286,49 @@ static uint32_t fnv1a(uint32_t h, const uint8_t *p, size_t n)
 		h *= 16777619u;
 	}
 	return h;
+}
+
+/* Full-scale 100 Hz square wave. Reversing the sign on odd samples moves it
+ * into the high band. The two hashes are from encoding these generated
+ * inputs with the G.191 G.722 encoder, starting from reset each time. */
+static void test_tx_qmf_limits(void)
+{
+	static const uint32_t want[] = { 0xaad7c0c2u, 0xe5869840u };
+	struct dect_g722_state st;
+	int16_t pcm[640];
+	uint8_t code[320];
+	size_t band, i;
+
+	for (band = 0; band < 2; band++) {
+		for (i = 0; i < 640; i++) {
+			int positive = i % 160 < 80;
+
+			if (band == 1 && i % 2)
+				positive = !positive;
+			pcm[i] = positive ? INT16_MAX : INT16_MIN;
+		}
+		dect_g722_init(&st);
+		CHECK_EQ(dect_g722_encode(&st, pcm, 640, code), sizeof(code));
+		CHECK_EQ(fnv1a(2166136261u, code, sizeof(code)), want[band]);
+	}
+}
+
+/* Drive the high band to each rail with a constant quantizer code. The last
+ * synthesis inputs are RL + RH and RL - RH, so their difference is 2 * RH. */
+static void test_rx_high_band_limit(void)
+{
+	struct dect_g722_state st;
+	uint8_t code[160];
+	int16_t pcm[320];
+
+	memset(code, 0x04, sizeof(code));
+	dect_g722_init(&st);
+	CHECK_EQ(dect_g722_decode(&st, code, sizeof(code), pcm), 320);
+	CHECK_EQ(st.x[22] - st.x[23], 2 * -16384);
+	memset(code, 0x84, sizeof(code));
+	dect_g722_init(&st);
+	CHECK_EQ(dect_g722_decode(&st, code, sizeof(code), pcm), 320);
+	CHECK_EQ(st.x[22] - st.x[23], 2 * 16383);
 }
 
 /*
@@ -330,9 +365,8 @@ static int16_t stress_sample(size_t i, uint32_t *rng)
 
 /*
  * A regression fence for the arithmetic: the hashes of what the encoder
- * and decoder make of the stress signal, taken from the straightforward
- * implementation of QUANTL and of the predictor's products. Any rewrite
- * for speed must leave both bit-identical.
+ * and decoder make of the stress signal, independently checked with the
+ * mode-1 encoder and decoder in the ITU-T G.191 STL.
  */
 static void test_stress_fingerprint(void)
 {
@@ -357,8 +391,8 @@ static void test_stress_fingerprint(void)
 
 		hp = fnv1a(hp, le, 2);
 	}
-	CHECK_EQ(hc, 0x7d60dfa2u);
-	CHECK_EQ(hp, 0xf8e65226u);
+	CHECK_EQ(hc, 0x29a01adeu);
+	CHECK_EQ(hp, 0xed81d17fu);
 }
 
 int main(void)
@@ -372,6 +406,8 @@ int main(void)
 	test_deterministic();
 	test_streaming();
 	test_golden_bitstream();
+	test_tx_qmf_limits();
+	test_rx_high_band_limit();
 	test_stress_fingerprint();
 	return CHECK_DONE();
 }

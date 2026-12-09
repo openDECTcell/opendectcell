@@ -38,7 +38,7 @@ STUBD_SRC := $(STUBD_C) src/stubd/ssc_align.c src/libopendectcell/dect_mail.c sr
 	src/libopendectcell/dect_cell.c src/libopendectcell/dect_base.c
 STUBD_INC := -Ikernel/include/uapi -Isrc/libopendectcell
 
-.PHONY: all check check-cell cross clean baresip-mod dect-cell
+.PHONY: all check check-cell check-g722-stl cross clean baresip-mod dect-cell
 all: $(TESTS) $(BUILD)/dect-fwload $(BUILD)/dect-pcmcap $(BUILD)/dect-stubd $(BUILD)/dect-maildump
 
 $(BUILD)/dect-fwload: $(FWLOAD_SRC) src/fwload/loader.h src/fwload/fwimage.h
@@ -171,6 +171,19 @@ $(BUILD)/test_callinfo: tests/test_callinfo.c src/libopendectcell/dect_callinfo.
 $(BUILD)/test_g722: tests/test_g722.c src/libopendectcell/dect_g722.c src/libopendectcell/dect_g722.h tests/check.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -o $@ tests/test_g722.c src/libopendectcell/dect_g722.c -lm
+
+ifneq ($(strip $(STL)),)
+G722_DATA := $(STL)/src/g722/test_data
+check-g722-stl: $(BUILD)/test_g722_stl
+	./$(BUILD)/test_g722_stl "$(G722_DATA)/inpsp.bin" "$(G722_DATA)/codspw.cod" "$(G722_DATA)/outsp1.bin"
+else
+check-g722-stl:
+	@echo "SKIP G.722 STL speech comparison (set STL=/path/to/STL)"
+endif
+
+$(BUILD)/test_g722_stl: tests/test_g722_stl.c src/libopendectcell/dect_g722.c src/libopendectcell/dect_g722.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(SAN) -o $@ tests/test_g722_stl.c src/libopendectcell/dect_g722.c
 
 $(BUILD)/test_diag: tests/test_diag.c src/libopendectcell/dect_diag.c src/libopendectcell/dect_link.c src/libopendectcell/dect_time.c src/libopendectcell/dect_cs.c src/libopendectcell/dect_lc.c src/libopendectcell/dect_lapc.c src/libopendectcell/dect_nwk.c src/libopendectcell/dect_mm.c src/libopendectcell/dect_cc.c src/libopendectcell/dect_dsaa.c src/libopendectcell/dect_iwu.c src/libopendectcell/dect_contacts.c src/libopendectcell/dect_calls.c src/libopendectcell/dect_clip.c src/libopendectcell/dect_callinfo.c src/libopendectcell/dect_mail.c src/libopendectcell/dect_diag.h tests/check.h
 	@mkdir -p $(BUILD)
