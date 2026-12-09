@@ -4,7 +4,7 @@
  * and for how this relates to the DECT wideband bearer.
  *
  * Structure follows the Recommendation's own block names so the code can be
- * read against it: the QMF of clause 3.1/4.1, then per sub-band the adaptive
+ * read against it: the QMF of clauses 3.1 and 4.4, then per sub-band the adaptive
  * quantizer (QUANTL/QUANTH), the inverse quantizers (INVQAL/INVQBL/INVQAH),
  * the scale-factor adaptation (LOGSCL/SCALEL, LOGSCH/SCALEH) and the shared
  * adaptive predictor (block 4: RECONS, PARREC, UPPOL1/2, UPZERO, DELAYA,
@@ -307,7 +307,7 @@ static void qmf_analyse(struct dect_g722_state *st, int even, int odd,
 	*xhigh = sat15((sum_even - sum_odd) >> 14);
 }
 
-/* Receive QMF (clause 4.1): two sub-band samples in, one pair of samples out. */
+/* Receive QMF (clause 4.4): two sub-band samples in, one pair of samples out. */
 static void qmf_synthesise(struct dect_g722_state *st, int rlow, int rhigh,
 			   int16_t *out)
 {
@@ -396,11 +396,8 @@ size_t dect_g722_decode(struct dect_g722_state *st, const uint8_t *in,
 		int ril, rlow, rhigh, dlowt, dhigh;
 
 		/* INVQBL: the full 6 bits reconstruct the output signal. */
-		rlow = lo->s + mul15(lo->det, qm6[ilow]);
-		if (rlow > 16383)		/* LIMIT, clause 4.2 */
-			rlow = 16383;
-		else if (rlow < -16384)
-			rlow = -16384;
+		/* LIMIT on the decoder output, clauses 6.2.1.6 and 6.2.2.5. */
+		rlow = sat15(lo->s + mul15(lo->det, qm6[ilow]));
 
 		/* INVQAL: the predictor is driven by the 4 high bits only, so
 		 * encoder and decoder stay in step at every bit rate. */
@@ -410,7 +407,7 @@ size_t dect_g722_decode(struct dect_g722_state *st, const uint8_t *in,
 		block4(lo, dlowt);
 
 		dhigh = mul15(hi->det, qm2[ihigh]);
-		rhigh = sat16(dhigh + hi->s);
+		rhigh = sat15(dhigh + hi->s);
 		scale_high(hi, ihigh);
 		block4(hi, dhigh);
 

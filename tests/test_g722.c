@@ -313,6 +313,24 @@ static void test_tx_qmf_limits(void)
 	}
 }
 
+/* Drive the high band to each rail with a constant quantizer code. The last
+ * synthesis inputs are RL + RH and RL - RH, so their difference is 2 * RH. */
+static void test_rx_high_band_limit(void)
+{
+	struct dect_g722_state st;
+	uint8_t code[160];
+	int16_t pcm[320];
+
+	memset(code, 0x04, sizeof(code));
+	dect_g722_init(&st);
+	CHECK_EQ(dect_g722_decode(&st, code, sizeof(code), pcm), 320);
+	CHECK_EQ(st.x[22] - st.x[23], 2 * -16384);
+	memset(code, 0x84, sizeof(code));
+	dect_g722_init(&st);
+	CHECK_EQ(dect_g722_decode(&st, code, sizeof(code), pcm), 320);
+	CHECK_EQ(st.x[22] - st.x[23], 2 * 16383);
+}
+
 /*
  * A long stress signal, 2^17 samples: full-scale square waves, full-range
  * noise, a full-scale chirp, silence and steps between the rails. It drives
@@ -345,7 +363,11 @@ static int16_t stress_sample(size_t i, uint32_t *rng)
 	}
 }
 
-/* Regression fingerprints of the encoded stress stream and its decoded PCM. */
+/*
+ * A regression fence for the arithmetic: the hashes of what the encoder
+ * and decoder make of the stress signal, independently checked with the
+ * mode-1 encoder and decoder in the ITU-T G.191 STL.
+ */
 static void test_stress_fingerprint(void)
 {
 	enum { N = 1 << 17 };
@@ -370,7 +392,7 @@ static void test_stress_fingerprint(void)
 		hp = fnv1a(hp, le, 2);
 	}
 	CHECK_EQ(hc, 0x29a01adeu);
-	CHECK_EQ(hp, 0xebdac2a3u);
+	CHECK_EQ(hp, 0xed81d17fu);
 }
 
 int main(void)
@@ -385,6 +407,7 @@ int main(void)
 	test_streaming();
 	test_golden_bitstream();
 	test_tx_qmf_limits();
+	test_rx_high_band_limit();
 	test_stress_fingerprint();
 	return CHECK_DONE();
 }
