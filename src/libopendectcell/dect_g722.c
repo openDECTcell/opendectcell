@@ -3,6 +3,7 @@
  * ITU-T G.722 sub-band ADPCM, 64 kbit/s. See dect_g722.h for the interface
  * and for how this relates to the DECT wideband bearer.
  *
+ * Clause and table numbers below refer to ITU-T G.722 (11/1988).
  * Structure follows the Recommendation's own block names so the code can be
  * read against it: the QMF of clauses 3.1 and 4.4, then per sub-band the adaptive
  * quantizer (QUANTL/QUANTH), the inverse quantizers (INVQAL/INVQBL/INVQAH),
