@@ -3,10 +3,8 @@
  * Tests for src/libopendectcell/dect_g722.c: the ITU-T G.722 encoder and decoder.
  * No hardware.
  *
- * These tests fix behaviour; they do not establish conformance on their own.
- * Conformance was checked separately against ffmpeg's independent G.722
- * implementation (tools/g722-crosscheck.sh) -- see the comment on
- * test_golden_bitstream for exactly what each kind of evidence covers.
+ * The following checks use generated inputs. For a sample-
+ * exact speech comparison with the ITU-T G.191 STL, run check-g722-stl.
  */
 #include "check.h"
 #include "../src/libopendectcell/dect_g722.h"
@@ -62,7 +60,7 @@ static void test_init(void)
 	memset(&st, 0xA5, sizeof(st));
 	dect_g722_init(&st);
 	CHECK_EQ(st.band[0].det, 32);
-	CHECK_EQ(st.band[1].det, 32);
+	CHECK_EQ(st.band[1].det, 8);
 	CHECK_EQ(st.band[0].nb, 0);
 	CHECK_EQ(st.band[1].nb, 0);
 	CHECK_EQ(st.band[0].s, 0);
@@ -259,17 +257,11 @@ static void test_streaming(void)
 	CHECK(memcmp(whole, parts, 400) == 0);
 }
 
-/*
- * Golden bitstream. This is a regression fence, not a conformance proof: it
- * locks in what this implementation produces today so a refactor cannot
- * silently change the wire format. Conformance rests on the separate
- * cross-check against ffmpeg's independent implementation, which decodes this
- * encoder's output to the same SNR as its own (tools/g722-crosscheck.sh).
- */
+/* First octets of make_signal(), checked with the G.191 mode-1 encoder. */
 static void test_golden_bitstream(void)
 {
 	static const uint8_t want[32] = {
-		0xF7, 0x14, 0x94, 0x20, 0x04, 0xA0, 0xA0, 0x20,
+		0xB7, 0x14, 0x94, 0x20, 0x04, 0xA0, 0xA0, 0x20,
 		0x20, 0xA7, 0x2F, 0x1D, 0x90, 0x0C, 0x0C, 0x8F,
 		0x19, 0x35, 0xAC, 0x29, 0x2A, 0xAF, 0x3B, 0x55,
 		0x90, 0x0F, 0xD1, 0x97, 0x3B, 0xF2, 0xAD, 0x2C
@@ -328,12 +320,7 @@ static int16_t stress_sample(size_t i, uint32_t *rng)
 	}
 }
 
-/*
- * A regression fence for the arithmetic: the hashes of what the encoder
- * and decoder make of the stress signal, taken from the straightforward
- * implementation of QUANTL and of the predictor's products. Any rewrite
- * for speed must leave both bit-identical.
- */
+/* Regression fingerprints of the encoded stress stream and its decoded PCM. */
 static void test_stress_fingerprint(void)
 {
 	enum { N = 1 << 17 };
@@ -358,7 +345,7 @@ static void test_stress_fingerprint(void)
 		hp = fnv1a(hp, le, 2);
 	}
 	CHECK_EQ(hc, 0x7d60dfa2u);
-	CHECK_EQ(hp, 0xf8e65226u);
+	CHECK_EQ(hp, 0x09674bb5u);
 }
 
 int main(void)

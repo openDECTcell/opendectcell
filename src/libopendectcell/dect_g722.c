@@ -260,7 +260,8 @@ void dect_g722_init(struct dect_g722_state *st)
 		b->sp = 0;
 		b->sz = 0;
 		b->nb = 0;
-		b->det = 32;		/* the Recommendation's reset value */
+		/* DELAYL and DELAYH, clauses 6.2.1.3 and 6.2.2.3. */
+		b->det = (i == 0) ? 32 : 8;
 		for (k = 0; k < 3; k++) {
 			b->r[k] = 0;
 			b->a[k] = 0;
