@@ -97,13 +97,23 @@ static const int ilb[32] = {
 	3444, 3520, 3597, 3676, 3756, 3838, 3922, 4008
 };
 
-/* 16-bit saturation, used wherever the Recommendation says "limit". */
+/* 16-bit saturation for the predictor and PCM output. */
 static int sat16(int v)
 {
 	if (v > 32767)
 		return 32767;
 	if (v < -32768)
 		return -32768;
+	return v;
+}
+
+/* G.722 clause 5.1, Table 9: sub-band signals at the QMF are signed 15-bit. */
+static int sat15(int v)
+{
+	if (v > 16383)
+		return 16383;
+	if (v < -16384)
+		return -16384;
 	return v;
 }
 
@@ -292,8 +302,9 @@ static void qmf_analyse(struct dect_g722_state *st, int even, int odd,
 		sum_odd += st->x[2 * i] * qmf_coeffs[i];
 		sum_even += st->x[2 * i + 1] * qmf_coeffs[11 - i];
 	}
-	*xlow = (sum_even + sum_odd) >> 14;
-	*xhigh = (sum_even - sum_odd) >> 14;
+	/* LOWT and HIGHT, clause 5.2.1: limit after the shift. */
+	*xlow = sat15((sum_even + sum_odd) >> 14);
+	*xhigh = sat15((sum_even - sum_odd) >> 14);
 }
 
 /* Receive QMF (clause 4.1): two sub-band samples in, one pair of samples out. */

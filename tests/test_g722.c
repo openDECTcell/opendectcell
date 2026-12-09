@@ -288,6 +288,31 @@ static uint32_t fnv1a(uint32_t h, const uint8_t *p, size_t n)
 	return h;
 }
 
+/* Full-scale 100 Hz square wave. Reversing the sign on odd samples moves it
+ * into the high band. The two hashes are from encoding these generated
+ * inputs with the G.191 G.722 encoder, starting from reset each time. */
+static void test_tx_qmf_limits(void)
+{
+	static const uint32_t want[] = { 0xaad7c0c2u, 0xe5869840u };
+	struct dect_g722_state st;
+	int16_t pcm[640];
+	uint8_t code[320];
+	size_t band, i;
+
+	for (band = 0; band < 2; band++) {
+		for (i = 0; i < 640; i++) {
+			int positive = i % 160 < 80;
+
+			if (band == 1 && i % 2)
+				positive = !positive;
+			pcm[i] = positive ? INT16_MAX : INT16_MIN;
+		}
+		dect_g722_init(&st);
+		CHECK_EQ(dect_g722_encode(&st, pcm, 640, code), sizeof(code));
+		CHECK_EQ(fnv1a(2166136261u, code, sizeof(code)), want[band]);
+	}
+}
+
 /*
  * A long stress signal, 2^17 samples: full-scale square waves, full-range
  * noise, a full-scale chirp, silence and steps between the rails. It drives
@@ -344,8 +369,8 @@ static void test_stress_fingerprint(void)
 
 		hp = fnv1a(hp, le, 2);
 	}
-	CHECK_EQ(hc, 0x7d60dfa2u);
-	CHECK_EQ(hp, 0x09674bb5u);
+	CHECK_EQ(hc, 0x29a01adeu);
+	CHECK_EQ(hp, 0xebdac2a3u);
 }
 
 int main(void)
@@ -359,6 +384,7 @@ int main(void)
 	test_deterministic();
 	test_streaming();
 	test_golden_bitstream();
+	test_tx_qmf_limits();
 	test_stress_fingerprint();
 	return CHECK_DONE();
 }
