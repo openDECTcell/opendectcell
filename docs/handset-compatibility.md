@@ -46,6 +46,7 @@ key, so it is data and not code ([handset-profiles.md](handset-profiles.md)).
 | A540 | After its location registration the list change notices make it read the List of Supported Lists and give up the list session, so it never reads the Internal Names list and keeps no name. Without the notices it reads the lists by itself. | `notify = off` |
 | **C430A**, **AS690H** | A caller's name shows only as display text the base draws (a Gigaset display framing), not from `<<CALLING-PARTY-NAME>>`. With stock's two-line framing the C430A showed the number line, not the name (unconfirmed). | `cc.name.method = both`, `cc.name.display` (C430A) |
 | C430A, AS690H | Part 1: they must not get call status (the standard forbids it), and they have no names list. | the default for Part 1 |
+| **SL450 ax** | Rings aloud only with the full `<<CALL-INFORMATION>>`, like the A540, but its own NG-DECT Part 3 report never reached the base, so the base treated its capability as unknown and sent none: a silent ring, and the end key did not reject. Reported by a user, 7520, fw 116.076.02, 2026-12-07 ([#6](https://github.com/openDECTcell/opendectcell/issues/6)). Why the report is missing is not known yet. | `trust.terminal_capability = no`, `cap.ngdect = part3` |
 
 ## What we learned about reading these results
 
