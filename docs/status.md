@@ -24,7 +24,7 @@ tested · ❌ not built yet · ➖ out of scope for now
 | Fon/DECT LED | ✅ | On while the radio is on, blinks on activity |
 | Date and time on the handsets | ✅ | CAT-iq handsets, from the box's clock once NTP has set it (the A540, on a 7412). GAP handsets such as the C430A don't take it. Set the box's time zone under System > System |
 | Signal strength and link quality per handset | ✅ | Status > DECT |
-| Handset models with their own settings ("profiles") | 🟡 | Profiles for the Gigaset A540, C430A and AS690H and the Motorola O201; every other handset uses the standard behaviour |
+| Handset models with their own settings ("profiles") | 🟡 | Profiles for the Gigaset A540, C430A, AS690H and SL450 ax and the Motorola O201; every other handset uses the standard behaviour |
 
 ## Calls
 
@@ -80,6 +80,7 @@ the packages on exactly that OpenWrt release; a box on another release needs the
 | Gigaset A540 CAT | CAT-iq (NG-DECT Part 3) | Registration, calls in and out, HD voice, encryption, number and line on the display, SIP calls both ways |
 | Gigaset C430A | GAP / NG-DECT Part 1 | Registration, calls, HD voice, encryption, number. Shows no date and time from the base |
 | Gigaset AS690H | GAP / NG-DECT Part 1 | Registration, calls, HD voice, encryption, number |
+| Gigaset SL450 ax | CAT-iq (NG-DECT Part 3) | With its profile `gigaset-sl450ax` (a user's 7520, 2026-12-07, fw 116.076.02): registration, calls in and out, HD voice, caller number. Without the profile it rings silently. Calls between handsets not yet tried |
 | AVM FRITZ!Fon C4 | CAT-iq | Registered and called during development; not tested with this release |
 | Motorola O201 | GAP only, narrowband only (not CAT-iq) | With its profile `motorola-o201` (2026-11-05, a standalone 7412): registration, calls in and out with audio both ways, 3 of 3 calls. It needs the profile: without it incoming calls are refused and outgoing calls are silent. Name display not working (it shows "Externer Anruf"); through the controller on a 7520 (2026-11-09): calls in and out with several handsets ringing from one line, narrowband speech converted to the line's G.722. **Known problem:** after the caller hangs up while it rings, it goes on ringing for 10 to 15 seconds; the release is acknowledged and its call is gone, so it looks like the handset's own ring timer (an extra "alerting off" signal did not help); [handset-compatibility.md](handset-compatibility.md#the-motorola-o201) |
 | Siemens C45, C450 | GAP only (old) | Register, dial out, and the end of a call from the far side works. **Incoming calls do not ring:** the base pages the handset every 3 seconds and never gets an answer, although the handset acknowledged its temporary identity at registration. Examined against GAP (2026-11-10): nothing mandatory is missing; open suspects are the validity limit we send in the registration answer and paging by the default identity. Under investigation |

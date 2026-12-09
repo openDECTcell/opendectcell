@@ -24,6 +24,7 @@ repeat the key list. Vendor behaviour that needs more than values is covered by
 | [gigaset-a540.profile](gigaset-a540.profile) | device (NG-DECT Part 3) | `reg.tries_0000_first = yes` (it tries PIN 0000 first), `notify = off` (see the comment in the file) |
 | [gigaset-c430a.profile](gigaset-c430a.profile) | device (NG-DECT Part 1) | `cc.name.method = both`, `cc.name.display` (the vendor's display-text framing as hex) |
 | [gigaset-as690h.profile](gigaset-as690h.profile) | device (NG-DECT Part 1) | `cc.name.method = both` |
+| [gigaset-sl450ax.profile](gigaset-sl450ax.profile) | device (NG-DECT Part 3) | `trust.terminal_capability = no`, `cap.ngdect = part3` (its Part 3 report never reached the base, so it got no call information and rang silently) |
 | [motorola.profile](motorola.profile) | manufacturer | Nothing yet: the common layer the Motorola devices extend |
 | [motorola-o201.profile](motorola-o201.profile) | device (GAP only, narrowband only) | `cc.basic_service = basic` (it refuses a wideband 0x88 setup and rings on 0x80) and `cc.progress_in_band = yes` (it plays no audio on outgoing calls without the in-band indication). The first profile from a DECT Command Finder run |
 
