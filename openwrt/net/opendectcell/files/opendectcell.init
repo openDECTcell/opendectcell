@@ -124,6 +124,19 @@ uci_get() {
 	eval "$1=\$__v"
 }
 
+# The certificate authorities baresip checks a TLS server against: option
+# tls_cafile, else the system's bundle (package ca-bundle), as the web
+# interface says. With none named in its config baresip loads none, and
+# every TLS registrar then fails the check ("unable to get local issuer
+# certificate", seen with tel.t-online.de on 2026-12-15).
+bs_cafile() {
+	local v
+	uci_get v tls_cafile '' 'A-Za-z0-9/._-'
+	[ -n "$v" ] || v=${CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}
+	[ -f "$v" ] || return 1
+	echo "$v"
+}
+
 # The IPv4 address baresip listens on (sip_bind): 'lan' (the default) or another interface name,
 # an address, or 'all'. A box listens on the network it serves, not on every address it has; an
 # interface that has no address yet gets 15 s, then the box listens on all addresses and says so.
@@ -633,8 +646,7 @@ baresip_write() {
 		esac
 		config_get_bool v main tls_verify 1
 		echo "sip_verify_server $([ "$v" = 1 ] && echo yes || echo no)"
-		uci_get v tls_cafile '' 'A-Za-z0-9/._-'
-		[ -n "$v" ] && echo "sip_cafile $v"
+		v=$(bs_cafile) && echo "sip_cafile $v"
 		uci_get v jitter '20-160' '0-9-'
 		lo=${v%-*}; hi=${v#*-}
 		echo "audio_jitter_buffer_type adaptive"
