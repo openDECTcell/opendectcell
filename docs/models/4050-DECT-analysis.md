@@ -101,6 +101,22 @@ Still open: slot count and which slot is control or voice; the stage-2 length by
 as on the 441 family); whether the ROM reads the bring-up mails' parameters as the 441 STUB does; which
 mail carries a call's voice slot (0x0230 or 0x0244/0x0245).
 
+## 2c. The load UART under stock OpenWrt (2026-12-15)
+
+The owner's box runs OpenWrt SNAPSHOT r39407-e526d44ff3 since 2026-12-15 (kernel 6.18.67, package hash
+`3e94c294…ab09`, the same as the SDK of that day), so modules built with that SDK load.
+
+`serial@78b0000` cannot be brought up from a module on that kernel:
+- the kernel has no `CONFIG_OF_DYNAMIC`, so the node's `status` cannot be changed at run time;
+- mainline `drivers/tty/serial/msm_serial.c` (v6.18) takes the port number from the `serialN` alias
+  and otherwise counts from 0. The DT has only `serial0` (the console), so a second port created by
+  hand would get number 0 and overwrite the console's port structure before failing.
+
+Ways forward: (a) an OpenWrt image whose DTS enables `serial@78b0000` on GPIO 11/12 with a `serial1`
+alias (and later describes the DECT reset and the LPASS PCM block); (b) a polled UART inside
+`kmod-opendectcell-ipq50xx` with its own device node, which also needs a second transport in
+`dect-fwload`. (a) is preferred: the PCM transport needs DT resources (LPASS clocks, pins) anyway.
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
