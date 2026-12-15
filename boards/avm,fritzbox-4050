@@ -1,29 +1,44 @@
-# openDECTcell board profile: AVM FRITZ!Box 4050 (IPQ5018, DCX81). DRAFT, NOT WORKING.
+# openDECTcell board profile: AVM FRITZ!Box 4050 (IPQ5018, DSPG DCX81). DRAFT, NOT WORKING.
 # Installed as /usr/share/opendectcell/boards/avm,fritzbox-4050 (not packaged yet).
-# Keys: see docs/hardware-abstraction.md section 4. Port status: docs/models/4050-DECT-analysis.md.
-# Every TODO waits for a clean-room answer (Q-4050-NNNN); do not guess values here.
+# Keys: see docs/hardware-abstraction.md section 4. Sources and status of every value:
+# docs/models/4050-DECT-analysis.md. TODO values wait for hardware tests; do not guess them.
 
 name="FRITZ!Box 4050"
-transport=ipq50xx-TODO          # Q-4050-0005: which SoC block carries mails and speech
+# LPASS PCM block of the IPQ5018 [CR 4050/A-0005]; kernel transport not written yet.
+transport=ipq50xx-lpass
 
+# FRITZ!OS 08.51 builds [CR 4050/A-0002]. The names keep "DCX81" (family) and "_fast"
+# (stage-2 baud 460800); the suffix marks the build, since dect-stubd keys on the name.
 fw_family=DCX81
-fw_firstlevel=TODO              # Q-4050-0002
-fw_secondlevel=TODO             # Q-4050-0002; dect-stubd picks addresses by this name
-# fw_firstlevel_sha256=TODO
-# fw_secondlevel_sha256=TODO
+fw_firstlevel=dectfw_firstlevel_DCX81_fast-08.51-4050.hex
+fw_secondlevel=dectfw_secondlevel_DCX81-08.51-4050.hex
+fw_firstlevel_sha256=219792bd7257a577f208f34cb6e414a8d6b5bd6336016939d2a845c3428e2ed5
+fw_secondlevel_sha256=a4ff5039a58119b5af80f1afd6ab037437f3f4e29f972e98263d3976b57b1132
 
-dect_mode=TODO                  # Q-4050-0003/0008
+# Mode word of the stock start script [CR 4050/A-0002/0003].
+dect_mode=0x120
 
-# strap=TODO                    # Q-4050-0004: boot-mode strap, if the DCX81 has one
-uart=TODO                       # Q-4050-0003: /dev/ttyMSM0 is the console (blsp1_uart1, GPIO20/21)
-# uart_is_console=TODO
+# The DCX81 has no boot-mode strap [CR 4050/A-0003/0004].
+strap=0
 
-# DECT LED: bit 3 of the 74HC595 (OpenWrt DTS, LED function "dect"); the sysfs name is
-# confirmed on the box with: ls /sys/class/leds
-led_path=/sys/class/leds/green:dect/brightness   # observed 2026-12-15
+# Firmware-load UART: serial@78b0000 on GPIO 11 (TX) / 12 (RX) [CR 4050/A-0003].
+# Disabled in OpenWrt's DTS: the kernel module has to enable it (see the model doc).
+uart=/dev/ttyMSM1
+uart_is_console=0
 
-# Factory DECT data: candidate partition "nand-tffs" (OpenWrt DTS), format unknown (Q-4050-0008).
-factory_mtd=TODO
-factory_offset=TODO
+# Chip reset: GPIO 44, low = reset [CR 4050/A-0004]; goes into the kernel board table.
 
-max_calls=3                     # unverified for the DCX81 (Q-4050-0009)
+# DECT LED: bit 3 of the 74HC595 (OpenWrt DTS), observed 2026-12-15.
+led_path=/sys/class/leds/green:dect/brightness
+
+# Factory DECT record: prom config type 1 in "urlader" (OpenWrt mtd0) at 0x480000,
+# observed 2026-12-15 from chosen/wlan_dect_configs; header 02 01 00 0b [CR 4050/A-0008].
+factory_mtd=/dev/mtd0
+factory_offset=0x480000
+rfpi_fallback=maca
+
+# PCM link: slot count, control slot and voice slots are unknown [CR 4050/A-0005/0009].
+# pcm_dev=TODO
+# pcm_slots=TODO
+
+max_calls=3                     # unverified for the DCX81

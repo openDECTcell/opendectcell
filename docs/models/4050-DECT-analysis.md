@@ -74,6 +74,33 @@ Open on the platform side:
 - Factory DECT data: on the 7520 it sits at a fixed offset in an MTD partition; here the
   candidate is `nand-tffs` (AVM's TFFS on NAND), format unknown (`Q-4050-0008`).
 
+## 2b. Chip facts from the clean room (FRITZ!OS 08.51)
+
+All *analysed* statically by the analysis side, nothing yet observed on hardware unless marked.
+
+| Topic | Fact | Source |
+|---|---|---|
+| Chip | DSP Group DCX81; most of its DECT stack is in mask ROM, the uploaded files are patch code | `[CR 4050/A-0001/0002]` |
+| Firmware | `dectfw_firstlevel_DCX81_fast.hex` (flat, 8,572 bytes at 0xA0000, SHA-256 `219792bd…2ed5`), `dectfw_secondlevel_DCX81.hex` (70,621 bytes, 0xA0000…0x508DC7, SHA-256 `a4ff5039…1132`); a production-test second level is not used | `[CR 4050/A-0002]` |
+| Mode word | 0x120 (low byte 0x20 goes into TLV tag 7) | `[CR 4050/A-0002/0003]` |
+| Load UART | `serial@78b0000` (ttyMSM1), TX GPIO 11, RX GPIO 12; not used after loading | `[CR 4050/A-0003]` |
+| Load protocol | banner `HELLO DCX81`, then the 441 stage 2 at 460800; see `docs/stub-loader-protocol.md` §4 | `[CR 4050/A-0003]` |
+| Reset | GPIO 44, low = reset; hold 10 ms, settle 15 ms; no strap, no IRQ, no power or clock enable | `[CR 4050/A-0004]` |
+| Bus | LPASS PCM at 0x0A3C0000 (size 0x23014, GIC SPI 27); 8 kHz, 16-bit slots, short frame sync, 1-bit delay; the chip drives bit clock and frame sync | `[CR 4050/A-0005]` |
+| Bus pins | bit clock 24, frame sync 25, data chip→SoC 26, TX clock 28, TX sync 29, data SoC→chip 30; MCLK pins 23/27 held low | `[CR 4050/A-0004]` |
+| Control channel | in a TDM control slot: 0xAA, sequence byte, 16-bit LE length (≤ 0xFB), body, 16-bit LE sum; mail header length/src/dst/primitive; same scheme as the 441 STUB | `[CR 4050/A-0006]` |
+| Mail set | 0xF600, 0xFFF2, 0x015B, 0x022C, 0x0153, 0x0169, 0x0157 exist with the same ids; extra ULE/HAN-FUN and over-the-air update primitives | `[CR 4050/A-0007]` |
+| Factory record | prom config type 1, TLV, replaced into the 50-byte window at 0x400000; RFPI placeholder "0270" built from `maca` as on the 441 boxes | `[CR 4050/A-0008]` |
+| Factory location | `urlader` (OpenWrt `/dev/mtd0`) offset 0x480000, header `02 01 00 0b` (11 bytes) | *observed on hardware* 2026-12-15, `chosen/wlan_dect_configs` = 0x480000, 0x480800, 0x484000, 0x488000 |
+| Speech | up to 7 voice slots plus the control slot, 16-bit linear PCM | `[CR 4050/A-0009]` |
+
+Correction to §2a: GPIO 10 is not the DECT reset; GPIO 44 is (it was driven low under OpenWrt, so the
+chip is held in reset).
+
+Still open: slot count and which slot is control or voice; the stage-2 length byte order (assumed big-endian,
+as on the 441 family); whether the ROM reads the bring-up mails' parameters as the 441 STUB does; which
+mail carries a call's voice slot (0x0230 or 0x0244/0x0245).
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -106,7 +133,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 
 | Gate | Pass condition | Depends on |
 |---|---|---|
-| P0 | Clean-room answers Q-0001…0009 in | analysis side |
+| P0 | Clean-room answers Q-0001…0009 in (**passed** 2026-12-15) | analysis side |
 | P1 | Firmware uploads and the chip answers (start handshake completes) | Q-0002/0003/0004 |
 | P2 | Mails visible on the host-chip bus | Q-0005/0006, new kernel transport |
 | P3 | Mail set confirmed compatible, or the gap documented in an issue | Q-0007 |
