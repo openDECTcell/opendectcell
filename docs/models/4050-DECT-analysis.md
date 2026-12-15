@@ -34,6 +34,38 @@ Source: OpenWrt `target/linux/qualcommax/dts/ipq5018-fritzbox-4050.dts` (main br
 | Flash | SPI-NAND: `urlader` 0x0 (5.25 MiB, ro), `nand-tffs` 0x540000 (8 MiB, ro), `fit0`, `fit1`, `ubi` |
 | DECT chip node, audio/TDM node | **none** in the DTS |
 
+### 2a. Observed on the owner's box (2026-12-15)
+
+*Observed on hardware*, read-only, OpenWrt SNAPSHOT r39371-bce80a4b28, kernel 6.18.67, package
+manager `apk`. The box had booted OpenWrt, so the pins show what the AVM boot loader (`urlader`) and
+OpenWrt left behind, not what FRITZ!OS sets at run time.
+
+| Item | Value |
+|---|---|
+| `board_name` | `avm,fritzbox-4050` |
+| RAM | 430 MiB usable |
+| MTD | mtd0 `urlader`, mtd1 `nand-tffs`, mtd2 `fit0`, mtd3 `fit1`, mtd4 `ubi` (as in the DTS) |
+| UARTs | only `ttyMSM0` (`serial@78af000`, console). `serial@78b0000` is in the DT but `disabled` |
+| Other buses | `spi@78b5000` and `i2c@78b7000` in the DT, both `disabled`; no audio, LPASS or TDM node |
+| LED | `/sys/class/leds/green:dect` (74HC595 bit 3) |
+| `urlader` strings | contains `dect` and `wlan_dect_configs`; `nand-tffs` has no plain-text `dect` string (TFFS is not plain text) |
+
+GPIOs not claimed by any OpenWrt driver but left in a non-default state (function numbers mapped
+with mainline `drivers/pinctrl/qcom/pinctrl-ipq5018.c`):
+
+| GPIO | State | Possible meaning (*assumed*) |
+|---|---|---|
+| 10 | output, high | candidate for DECT reset (function 0 = GPIO; alt. functions blsp0_spi, blsp1_uart0, led0) |
+| 44 | output, low | candidate for a DECT control line (alt. pwm2, xfem) |
+| 2, 3 | function 7 (unnamed) | unknown |
+| 19 | function 3 (`blsp1_i2c0`) | unknown |
+| 42, 43 | function 5 (`xfem`) | probably Wi-Fi front-end, not DECT |
+| 23-30 | GPIO input, pull-down | the IPQ5018 audio pins (rx/tx mclk, bclk, fsync, data); unmuxed under OpenWrt, so if the DCX81 uses the audio block, FRITZ!OS muxes them at run time |
+
+None of this is confirmed; Q-4050-0004 and Q-4050-0005 decide it. Packages for this box must be
+built against this exact snapshot (kernel module vermagic), with the OpenWrt SDK of
+`qualcommax/ipq50xx`.
+
 Open on the platform side:
 - No pins of the DECT chip (reset, UART, PCM) are described in OpenWrt's DTS. On the 7520 the
   loader UART was the console UART; whether that holds here is `[CR Q-4050-0003/0004]`.

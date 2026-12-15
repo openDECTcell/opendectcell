@@ -20,7 +20,7 @@ uart=TODO                       # Q-4050-0003: /dev/ttyMSM0 is the console (blsp
 
 # DECT LED: bit 3 of the 74HC595 (OpenWrt DTS, LED function "dect"); the sysfs name is
 # confirmed on the box with: ls /sys/class/leds
-led_path=TODO
+led_path=/sys/class/leds/green:dect/brightness   # observed 2026-12-15
 
 # Factory DECT data: candidate partition "nand-tffs" (OpenWrt DTS), format unknown (Q-4050-0008).
 factory_mtd=TODO
