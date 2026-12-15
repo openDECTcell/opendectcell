@@ -1,0 +1,29 @@
+# openDECTcell board profile: AVM FRITZ!Box 4050 (IPQ5018, DCX81). DRAFT, NOT WORKING.
+# Installed as /usr/share/opendectcell/boards/avm,fritzbox-4050 (not packaged yet).
+# Keys: see docs/hardware-abstraction.md section 4. Port status: docs/models/4050-DECT-analysis.md.
+# Every TODO waits for a clean-room answer (Q-4050-NNNN); do not guess values here.
+
+name="FRITZ!Box 4050"
+transport=ipq50xx-TODO          # Q-4050-0005: which SoC block carries mails and speech
+
+fw_family=DCX81
+fw_firstlevel=TODO              # Q-4050-0002
+fw_secondlevel=TODO             # Q-4050-0002; dect-stubd picks addresses by this name
+# fw_firstlevel_sha256=TODO
+# fw_secondlevel_sha256=TODO
+
+dect_mode=TODO                  # Q-4050-0003/0008
+
+# strap=TODO                    # Q-4050-0004: boot-mode strap, if the DCX81 has one
+uart=TODO                       # Q-4050-0003: /dev/ttyMSM0 is the console (blsp1_uart1, GPIO20/21)
+# uart_is_console=TODO
+
+# DECT LED: bit 3 of the 74HC595 (OpenWrt DTS, LED function "dect"); the sysfs name is
+# confirmed on the box with: ls /sys/class/leds
+led_path=TODO
+
+# Factory DECT data: candidate partition "nand-tffs" (OpenWrt DTS), format unknown (Q-4050-0008).
+factory_mtd=TODO
+factory_offset=TODO
+
+max_calls=3                     # unverified for the DCX81 (Q-4050-0009)

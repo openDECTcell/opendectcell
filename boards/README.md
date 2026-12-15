@@ -20,6 +20,7 @@ Do not confuse these with the **handset** profiles in
 | [avm,fritzbox-7530](avm,fritzbox-7530) | FRITZ!Box 7520 and 7530 (IPQ4019) | `ipq40xx` |
 | [avm,fritz7412](avm,fritz7412) | FRITZ!Box 7412 (Lantiq VR9, SSC) | `lantiq/xrx200` |
 | [avm,fritz7362sl](avm,fritz7362sl) | FRITZ!Box 7362 SL (Lantiq VR9, TDM, USIF UART) | `lantiq/xrx200` |
+| [avm,fritzbox-4050](avm,fritzbox-4050) | FRITZ!Box 4050 (IPQ5018, DCX81), **draft, not packaged** | `qualcommax/ipq50xx` |
 
 **Naming rule:** the file name is the box's OpenWrt `board_name`, the content
 of `/tmp/sysinfo/board_name` on a running box (the 7520 reports the 7530's
