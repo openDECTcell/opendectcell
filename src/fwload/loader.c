@@ -186,6 +186,65 @@ int fwl_stage(const struct fwl_io *io, const struct fwi_image *img,
 	return r ? r : -EIO;
 }
 
+static int is_banner_char(int b)
+{
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') ||
+	       (b >= '0' && b <= '9') || b == ' ';
+}
+
+int fwl_stage1_dcx81(const struct fwl_io *io, const struct fwi_image *img,
+		     struct fwl_result *res)
+{
+	static const char banner[] = FWL_DCX81_BANNER;
+	enum { BL = sizeof(banner) - 1 };
+	char ring[BL];
+	size_t have = 0;
+	unsigned timeouts = 0, noise = 0;
+	int r;
+
+	(void)res;
+	/* [len16 LE][data][xor] from fwi_build_firstlevel() */
+	if (img->len < 3)
+		return -EINVAL;
+
+	for (;;) {
+		int b = io->read_byte(io->ctx, FWL_DCX81_CHAR_TIMEOUT);
+		if (b == -ETIMEDOUT) {
+			if (++timeouts >= FWL_DCX81_TIMEOUTS) {
+				logf_(io, "no DCX81 banner");
+				return -ETIMEDOUT;
+			}
+			continue;
+		}
+		if (b < 0)
+			return b;
+		if (b == 0x00)
+			continue; /* line noise around a baud change */
+		if (!is_banner_char(b)) {
+			if (++noise > FWL_DCX81_NOISE) {
+				logf_(io, "noise instead of the DCX81 banner");
+				return -ETIMEDOUT;
+			}
+			continue;
+		}
+		/* Keep the last BL text characters, oldest first. */
+		if (have == BL) {
+			memmove(ring, ring + 1, BL - 1);
+			have--;
+		}
+		ring[have++] = (char)b;
+		if (have == BL && !memcmp(ring, banner, BL))
+			break;
+	}
+	logf_(io, "DCX81 banner seen");
+
+	const uint8_t cmd[8] = { 0x11, 0xBA, 0x5E, 0xBA,
+				 img->data[0], img->data[1], 0x00, 0x00 };
+	if ((r = io->write(io->ctx, cmd, sizeof(cmd))))
+		return r;
+	return io->write(io->ctx, img->data + 2, img->len - 3);
+}
+
 /* Reset sequence before a stage-1 attempt (§2). */
 static int chip_reset(const struct fwl_io *io, unsigned baud, int slow)
 {
@@ -231,13 +290,15 @@ static int stage1(const struct fwl_io *io, const struct fwl_params *p,
 			logf_(io, "stage 1 attempt %u: %s mode, %u baud", a,
 			      res->stage1_slow ? "slow" : "fast",
 			      res->stage1_baud);
+			/* The DCX81 has no boot-mode strap (§4). */
 			if ((r = chip_reset(io, res->stage1_baud,
-					    res->stage1_slow))) {
+					    res->stage1_slow && !p->dcx81))) {
 				res->fatal = 1;
 				return r;
 			}
 		}
-		r = fwl_stage(io, img, 2, res);
+		r = p->dcx81 ? fwl_stage1_dcx81(io, img, res)
+			     : fwl_stage(io, img, 2, res);
 		if (!r)
 			return 0;
 		if (!is_protocol_error(r))

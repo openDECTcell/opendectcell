@@ -87,6 +87,7 @@ normally later; the same image, loader and configuration were used in both cases
 
 | Test | What it covers |
 |---|---|
+| `tests/test_loader.c` | `loader.c`: the DCX81 banner, upload command and full upload against a scripted chip; the 441 stage 1 still uses STX/SOH and the strap |
 | `tests/test_fwimage.c` | `fwimage.c` against the format document, with synthetic HEX always. The real firmware files are used only if `OPENDECTCELL_STUB_HEX` and `OPENDECTCELL_FL_HEX` point to them; otherwise those cases are skipped |
 | `tests/test_fw_extract.py` | `tools/dect-fw-extract.py` against synthetic images |
 | `tests/test_firmware_sh.py` | `openwrt/net/opendectcell/files/firmware.sh`, the box's side of LuCI's firmware upload, with a fake board profile and synthetic bytes |

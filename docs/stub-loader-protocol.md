@@ -82,7 +82,15 @@ Check: the 7520's STUB image is 54,124 bytes; at 115200 baud 8N1 that is about 4
 
 ## 4. Other families
 
-The `DCX81` family uses a different start: the chip sends the text `HELLO DCX81`, the host answers with the bytes `11 BA 5E BA`, then sends a 4-byte length (`len16` followed by two zero bytes) and the data, and stage 1 ends without the XOR check. Not needed for the `441` boxes; recorded for completeness.
+The `DCX81` family (FRITZ!Box 4050) uses a different stage 1. *Analysed*, the 4050's vendor loader, FRITZ!OS 08.51 `[CR 4050/A-0003]`:
+
+1. **Reset** as in §2 (low 10 ms, open the UART, release, wait 15 ms), but the strap is never driven: the DCX81 has no boot-mode strap.
+2. **Baud** as in §2: with mode word 0x120 the first 11 attempts run at 9600, the last 5 at 115200.
+3. **Banner.** The host reads characters with about 30 ms timeout each. Letters, digits and space are kept; up to 3 other characters are tolerated. Stage 1 continues when the last 11 kept characters read `HELLO DCX81`.
+4. **Command.** The host sends `11 BA 5E BA`, then the image length as 32-bit little-endian (only 16 bits used, so the high bytes are `00 00`), then the flat first-level data from 0xA0000. No XOR byte is sent and nothing is acknowledged; the chip starts the first level by itself.
+5. **Stage 2** is the 441 protocol of §1 with a 4-byte header, at the `_fast` baud 460800, after the 50 ms pause. The second-level image is the segmented one of `stub-image-format.md` §3 (8-byte big-endian address and length per segment); that stage 2 uses it on the DCX81 and sends the length big-endian is *assumed* `[CR 4050/A-0003]` and is checked by the first upload on a 4050.
+
+Built in `src/fwload/loader.c` (`fwl_stage1_dcx81`, chosen by `fwl_params.dcx81`, which `dect-fwload` sets from the family name); `tests/test_loader.c`. Not yet run on hardware.
 
 ## 5. Implications for openDECTcell
 

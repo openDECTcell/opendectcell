@@ -32,6 +32,7 @@ All `test_*.c` files include [check.h](check.h) and are listed in `TESTS` in the
 
 | File | Covers |
 |---|---|
+| `test_loader.c` | `src/fwload/loader.c`: the DCX81 stage 1 ([../docs/stub-loader-protocol.md](../docs/stub-loader-protocol.md) §4) against a scripted chip, and that the 441 stage 1 is unchanged |
 | `test_fwimage.c` | `src/fwload/fwimage.c`: the firmware upload image, [../docs/stub-image-format.md](../docs/stub-image-format.md). Synthetic HEX always; real AVM files only if `OPENDECTCELL_STUB_HEX` and `OPENDECTCELL_FL_HEX` point to them (never in git; the test prints `skip` otherwise) |
 | `test_mail.c` | `dect_mail.c`: mail framing and checksums, [../docs/stub-pcm-control-channel.md](../docs/stub-pcm-control-channel.md) |
 | `test_session.c` | `dect_session.c`: contact handshake and liveness watchdog, fake clock |

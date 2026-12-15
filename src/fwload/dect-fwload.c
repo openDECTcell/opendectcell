@@ -483,7 +483,8 @@ int main(int argc, char **argv)
 	 * with low-byte-only values, force bit 8 when no boot-order bit is set.
 	 */
 	struct fwl_params p = { .mode_word = mode,
-				.stage2_baud = fwl_stage2_baud(first_path) };
+				.stage2_baud = fwl_stage2_baud(first_path),
+				.dcx81 = !strcmp(fam->name, "DCX81") };
 
 	if ((p.mode_word & 0x300u) == 0)
 		p.mode_word |= 0x100u;
