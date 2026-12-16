@@ -167,7 +167,7 @@ control slot and check the 0xAA framing [CR 4050/A-0006].
 
 ## 2f. RX capture: the control slot (2026-12-16)
 
-`echo "capture <ms> [lpm]" > opendectcell/tdm` runs write-DMA 0 with the A-0011 §5 values (control
+`echo "capture <ms>" > opendectcell/tdm` runs write-DMA 0 with the A-0011 §5 values (control
 0x00C6100E, 2 × 512-byte ping-pong, buffer register 255, period register 127) and polls its position
 instead of taking the interrupt. The data comes out of `opendectcell/rx`.
 
@@ -176,7 +176,8 @@ instead of taking the interrupt. The data comes out of `opendectcell/rx`.
   through reset around the set-up, it runs at once: 75 halves in 300 ms, raw interrupt status 0x8000
   (period).
 - Kernel memory (`dma_alloc_coherent`, physical 0x4Fxxxxxx) and the LPASS low-power memory 0x0A250000
-  both work. No XPU block and no NOC QoS write was needed on this box.
+  both work (the bench now uses kernel memory only). No XPU block and no NOC QoS write was needed on
+  this box.
 - The sample order assumed in A-0011 (little-endian, slot 0 in the low half of the first word) gives a
   consistent frame.
 
@@ -203,6 +204,31 @@ checksums and consecutive sequence numbers, without the host sending anything:
 That is the periodic status pair the 441 STUB sends (0xFFF1/4 then 0xF618), so the DCX81 STUB keeps
 the 441 framing and at least these primitives [CR 4050/A-0006]. All four came within 7 ms, about 3.7 s
 after the clock started; a second run gave the same four mails at the same time. The source task byte reads 0x00 here (0x23 on the 7520).
+
+## 2g. Transmit and the contact mail (2026-12-16)
+
+Both DMA channels are now armed in `start`, with the interfaces in reset, and keep looping: read-DMA 1
+(control 0x1023200E) sends a TX ping-pong buffer of idle frames. Taking an interface through reset
+later (as the first RX capture did) costs the chip its frame sync for a few seconds.
+`capture <ms> tx=<slot> delay=<ms>` refills the TX halves so that one slot carries the bytes queued in
+`opendectcell/txq`, two per frame, low byte first; the other control-slot frames are 0xFFFF.
+
+- **TX works and keeps the slot order:** a constant 0x9234 in TX slot 5 comes back in RX slot 5 in every
+  frame; in any other TX slot it does not. With bit 15 clear, RX slot 5 reads 0x4008. This is the
+  loop-back slot (slot 4 on the 7520).
+- **Idle fill:** with 0xFFFF in every TX slot the STUB stays silent (no status mails, RX slot 5 reads
+  0xFFFF) and a mail start in slot 0 breaks off. With **0x0000** in the voice/loop-back slots (`fill
+  0000`, the state of the undriven TX line before) the periodic mails come again, about 3.7 s after the
+  clock starts.
+- **Contact:** the 441 contact element (src 0x22, dst 0x02, primitive 0xF600, sequence 0; element
+  `05 00 00 00 02 00 22 02 00 F6 1C 01`) in **TX slot 0** is answered about 11 ms later with **0xF601**
+  (to task 0x14, 5 parameter bytes), the STUB build stamp **0xFFF2** (ASCII, to 0x22) and **0xF602**
+  (to 0x14, 23 parameter bytes), with valid checksums and the sequence counting on. TX slots 1-7 get no
+  answer. The parameter blocks carry box identity data and are not recorded here.
+
+So the control slot is slot 0 in both directions, the host-to-STUB element is the 441 one without an
+0xAA header, and the contact set (0xF600 → 0xF601, 0xFFF2, 0xF602) and the status pair (0xFFF1/4,
+0xF618) are the 441 ones [CR 4050/A-0006]. The radio stayed off: no mail that starts the MAC was sent.
 
 ## 3. Questions sent to the clean room
 
@@ -241,7 +267,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | P0 | Clean-room answers Q-0001…0009 in (**passed** 2026-12-15) | analysis side |
 | P1 | Firmware uploads and the chip answers (start handshake completes) (**upload passed** 2026-12-16; chip answers only once LPASS drives the clock, see P2) | Q-0002/0003/0004 |
 | P2 | LPASS drives FS/CLK as master; then mails visible on the host-chip bus (**passed** 2026-12-16: valid 0xAA mails in RX slot 0, §2f) | Q-0005/0006/0010/0011, new kernel transport |
-| P3 | Mail set confirmed compatible, or the gap documented in an issue | Q-0007 |
+| P3 | Mail set confirmed compatible, or the gap documented in an issue (contact and status mails match the 441 set, §2g; the rest needs `dect-stubd` on a 4050 transport) | Q-0007 |
 | P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) | P1-P3 |
 
 Decision point after P0: if the DCX81 firmware does **not** speak the 441 mail protocol, the port

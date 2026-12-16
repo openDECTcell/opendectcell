@@ -13,8 +13,10 @@
  * master [CR 4050/A-0010]. Mainline has no driver for its inside, so a bench
  * interface in debugfs (opendectcell/tdm, opendectcell/pins) brings up the
  * clocks, the master bit clock and the PCM interfaces, samples the bus pins,
- * and captures the RX side through write-DMA 0 by polling its position
- * ("capture <ms> [lpm]", read back from opendectcell/rx). No uAPI change.
+ * and runs the interface DMA by polling its position: RX into
+ * opendectcell/rx, and TX with the bytes queued in opendectcell/txq in one
+ * control slot ("capture <ms> [tx=<slot>] [delay=<ms>]"). No uAPI
+ * change.
  *
  * Facts: docs/models/4050-DECT-analysis.md ([CR 4050/A-0003/0004/0011]).
  */
@@ -298,6 +300,9 @@ static void lp_pinmux(unsigned int func)
 	}
 }
 
+static int lp_dma_setup(void);
+static void lp_dma_teardown(void);
+
 /* 8 slots x 16 bit, host master on the secondary, delay 0 [CR 4050/A-0011]. */
 static int lp_tdm_start(void)
 {
@@ -323,6 +328,9 @@ static int lp_tdm_start(void)
 
 	OR(PCM_CTL(1), PCM_RST | PCM_TX_RST);
 	OR(PCM_CTL(0), PCM_RST | PCM_RX_RST);
+	ret = lp_dma_setup();
+	if (ret)
+		return ret;
 	/* Secondary (TX, master). */
 	W(PCM_SEL(1), 1);
 	W(PCM_CTL(1), (R(PCM_CTL(1)) & ~0x43400u) | 0x42400u);
@@ -349,156 +357,265 @@ static void lp_tdm_stop(void)
 {
 	W(PCM_CTL(0), R(PCM_CTL(0)) & ~PCM_RX_EN);
 	W(PCM_CTL(1), R(PCM_CTL(1)) & ~PCM_TX_EN);
+	lp_dma_teardown();
 	OR(PCM_CTL(1), PCM_RST | PCM_TX_RST);
 	OR(PCM_CTL(0), PCM_RST | PCM_RX_RST);
 	lp_pinmux(0);
 }
 
 /*
- * RX capture through write-DMA 0 [CR 4050/A-0011 §5]: ping-pong buffer of
- * 2 x 512 bytes (32 frames of 8 x 16 bit each), no interrupt. The CPU polls
- * the current address every ~0.5 ms and copies each half once the DMA has
- * left it; a half lasts 4 ms. The buffer is coherent kernel memory, or the
- * LPASS low-power memory with "lpm".
+ * Interface DMA [CR 4050/A-0011 §5], no interrupt: RX on write-DMA 0, TX on
+ * read-DMA 1, each with a ping-pong buffer of 2 x 512 bytes (32 frames of
+ * 8 x 16 bit). Both are armed in "start" while the interfaces are in reset
+ * and keep looping from then on: armed on a running interface the DMA never
+ * moved, and taking the interfaces through reset later costs the chip its
+ * frame sync (bench 2026-12-16). The TX buffer holds idle frames ("fill
+ * <hex>", default 0xFFFF in every slot), so looping it is harmless. "capture" polls the current addresses every
+ * ~0.5 ms: it copies each RX half out once the DMA has left it and, with
+ * "tx=<slot>", refills each TX half so that the control slot carries the
+ * bytes queued through opendectcell/txq, two per frame, low byte first, from
+ * "delay=<ms>" on.
  */
 #define WRDMA0_CTL	0x0a3d8000
-#define WRDMA0_BASE	0x0a3d8004
-#define WRDMA0_BUFLEN	0x0a3d8008
 #define WRDMA0_CUR	0x0a3d800c
-#define WRDMA0_PER	0x0a3d8010
 #define WRDMA_IF_MASK	(0x1fu << 12)
 #define RX_DMA_CTL	0x00c6100eu	/* burst-8, 4 words/sample, primary, wm 8 */
-#define LPM_PHYS	0x0a250000
+#define RDDMA1_CTL	0x0a3cd000
+#define RDDMA1_CUR	0x0a3cd00c
+#define RDDMA_IF_MASK	(0xfu << 12)
+#define TX_DMA_CTL	0x1023200eu	/* burst-8, 4 words/sample, secondary, wm 8 */
 #define CAP_PERIOD	512
+#define CAP_FRAMES	(CAP_PERIOD / 16)
 #define CAP_BYTES_MS	128		/* 8 kHz x 8 slots x 2 bytes */
 #define CAP_MAX_MS	2000
+#define TXQ_MAX		4096
 
+static u8 *rx_va;
+static u16 *tx_va;
+static dma_addr_t rx_phys, tx_phys;
 static u8 *cap_buf;
 static size_t cap_len;
+static u8 txq[TXQ_MAX];
+static size_t txq_len, txq_pos;
+static u16 tx_fill = 0xffff;	/* "fill <hex>": idle word of every TX slot */
 static struct {
-	u32 base, cur_first, cur_min, cur_max, halves, polls, ctl, raw_irq;
-	u32 fifo_min, fifo_max, pcm;
-	int err;
-	bool lpm;
+	u32 rx_min, rx_max, rx_halves, tx_min, tx_max, tx_halves, polls;
+	u32 raw0, raw1;
+	u32 tx_first_frame;	/* frame index of the first queued byte sent */
+	int err, tx_slot;
 } cap;
 
-static void lp_rxdma_off(void)
+static void lp_dma_off(void)
 {
 	W(WRDMA0_CTL, R(WRDMA0_CTL) & ~(WRDMA_IF_MASK | 1));
+	W(RDDMA1_CTL, R(RDDMA1_CTL) & ~(RDDMA_IF_MASK | 1));
 }
 
-static int lp_capture(unsigned int ms, bool lpm)
+static void lp_tx_idle(u16 *buf, unsigned int words)
+{
+	while (words--)
+		*buf++ = tx_fill;
+}
+
+/* Disable, reset, release, then base/length/period, control, enable. */
+static void lp_dma_arm(u32 ctl_reg, u32 ctl, u32 phys)
+{
+	unsigned int i;
+
+	W(ctl_reg, R(ctl_reg) & ~1u);
+	W(ctl_reg, 0x80000000);
+	for (i = 0; i < 20; i++) {
+		W(ctl_reg, ctl);
+		if (!(R(ctl_reg) & BIT(31)))
+			break;
+		msleep(1);
+	}
+	W(ctl_reg + 4, phys & 0xfffffff0u);
+	W(ctl_reg + 8, 2 * CAP_PERIOD / 4 - 1);
+	W(ctl_reg + 0x10, CAP_PERIOD / 4 - 1);
+	W(ctl_reg, ctl);
+	OR(ctl_reg, 1);
+}
+
+static void lp_dma_free(void)
 {
 	struct device *dev = dect.misc.this_device;
-	void __iomem *lpm_va = NULL;
-	void *va = NULL;
-	dma_addr_t phys = 0;
+
+	if (rx_va)
+		dma_free_coherent(dev, 2 * CAP_PERIOD, rx_va, rx_phys);
+	if (tx_va)
+		dma_free_coherent(dev, 2 * CAP_PERIOD, tx_va, tx_phys);
+	rx_va = NULL;
+	tx_va = NULL;
+}
+
+/* Called from lp_tdm_start() with both interfaces in reset. */
+static int lp_dma_setup(void)
+{
+	struct device *dev = dect.misc.this_device;
+
+	rx_va = dma_alloc_coherent(dev, 2 * CAP_PERIOD, &rx_phys, GFP_KERNEL);
+	tx_va = dma_alloc_coherent(dev, 2 * CAP_PERIOD, &tx_phys, GFP_KERNEL);
+	if (!rx_va || !tx_va) {
+		lp_dma_free();
+		return -ENOMEM;
+	}
+	memset(rx_va, 0xee, 2 * CAP_PERIOD);
+	lp_tx_idle(tx_va, CAP_PERIOD);
+	lp_dma_arm(WRDMA0_CTL, RX_DMA_CTL, (u32)rx_phys);
+	lp_dma_arm(RDDMA1_CTL, TX_DMA_CTL, (u32)tx_phys);
+	return 0;
+}
+
+static void lp_dma_teardown(void)
+{
+	lp_dma_off();
+	lp_dma_free();
+}
+
+/* Fill one TX half: idle frames, queued bytes in the control slot. */
+static void lp_tx_fill(u16 *half, unsigned int *frame, unsigned int delay_fr)
+{
+	unsigned int f;
+
+	lp_tx_idle(half, CAP_PERIOD / 2);
+	for (f = 0; f < CAP_FRAMES; f++, (*frame)++) {
+		if (cap.tx_slot < 0)
+			continue;
+		/* Unused control bytes are 0xFF (stub-pcm-control-channel.md). */
+		half[f * 8 + cap.tx_slot] = 0xffff;
+		if (*frame < delay_fr || txq_pos >= txq_len)
+			continue;
+		if (txq_pos == 0)
+			cap.tx_first_frame = *frame;
+		half[f * 8 + cap.tx_slot] = txq[txq_pos] |
+			(txq_pos + 1 < txq_len ? txq[txq_pos + 1] << 8 : 0xff00);
+		txq_pos += 2;
+	}
+}
+
+static unsigned int lp_half(u32 cur_reg, dma_addr_t phys, bool *valid)
+{
+	u32 off = R(cur_reg) - (u32)phys;
+
+	*valid = off < 2 * CAP_PERIOD;
+	return off >= CAP_PERIOD;
+}
+
+static int lp_capture(unsigned int ms, int tx_slot, unsigned int delay_ms)
+{
 	size_t need = (size_t)ms * CAP_BYTES_MS;
-	unsigned int next = 0, i;
+	unsigned int next, tnext, tframe = 0, delay_fr = delay_ms * 8, extra = 0;
+	bool ok;
 	ktime_t t0;
 	int ret = 0;
 
-	if (!lp_running)
+	if (!lp_running || !rx_va)
 		return -ENOTCONN;
 	if (!cap_buf)
 		cap_buf = vmalloc(CAP_MAX_MS * CAP_BYTES_MS);
 	if (!cap_buf)
 		return -ENOMEM;
-	if (lpm) {
-		lpm_va = ioremap(LPM_PHYS, 2 * CAP_PERIOD);
-		phys = LPM_PHYS;
-		if (lpm_va)
-			memset_io(lpm_va, 0xee, 2 * CAP_PERIOD);
-	} else {
-		va = dma_alloc_coherent(dev, 2 * CAP_PERIOD, &phys, GFP_KERNEL);
-		if (va)
-			memset(va, 0xee, 2 * CAP_PERIOD);
-	}
-	if (!lpm_va && !va)
-		return -ENOMEM;
 
 	memset(&cap, 0, sizeof(cap));
-	cap.lpm = lpm;
+	cap.tx_slot = tx_slot;
+	cap.tx_first_frame = ~0u;
+	cap.rx_min = ~0u;
+	cap.tx_min = ~0u;
 	cap_len = 0;
-
-	/*
-	 * The DMA only runs when armed while the interface is in reset, as in
-	 * AVM's start order: armed on a running interface its position never
-	 * moved (bench 2026-12-16). So the primary goes through reset around
-	 * the set-up; the chip keeps its clock from the secondary.
-	 */
-	W(PCM_CTL(0), R(PCM_CTL(0)) & ~PCM_RX_EN);
-	OR(PCM_CTL(0), PCM_RST | PCM_RX_RST);
-	/* Disable, reset, release, then base/length/period, control, enable. */
-	lp_rxdma_off();
-	W(WRDMA0_CTL, 0x80000000);
-	for (i = 0; i < 20; i++) {
-		W(WRDMA0_CTL, RX_DMA_CTL);
-		if (!(R(WRDMA0_CTL) & BIT(31)))
-			break;
-		msleep(1);
-	}
-	W(WRDMA0_BASE, (u32)phys & 0xfffffff0u);
-	W(WRDMA0_BUFLEN, 2 * CAP_PERIOD / 4 - 1);
-	W(WRDMA0_PER, CAP_PERIOD / 4 - 1);
-	W(WRDMA0_CTL, RX_DMA_CTL);
-	OR(WRDMA0_CTL, 1);
-	W(PCM_CTL(0), R(PCM_CTL(0)) & ~(PCM_RST | PCM_RX_RST));
-	OR(PCM_CTL(0), PCM_EN | PCM_RX_EN);
-
-	cap.base = R(WRDMA0_BASE);
-	cap.cur_first = R(WRDMA0_CUR);
-	cap.cur_min = ~0u;
-	cap.fifo_min = ~0u;
+	txq_pos = 0;
+	next = lp_half(WRDMA0_CUR, rx_phys, &ok);
+	tnext = lp_half(RDDMA1_CUR, tx_phys, &ok);
 	t0 = ktime_get();
-	while (cap_len < need) {
-		u32 cur = R(WRDMA0_CUR);
-		u32 off = cur - (u32)phys;
+	/* After the capture, two more TX halves so the queue drains to idle. */
+	while (cap_len < need || (tx_slot >= 0 && extra < 2)) {
+		unsigned int h;
+		bool moved = false;
+		u32 c;
 
 		cap.polls++;
-		cap.cur_min = min(cap.cur_min, cur);
-		cap.cur_max = max(cap.cur_max, cur);
-		cap.fifo_min = min(cap.fifo_min, R(0x0a3d8030));
-		cap.fifo_max = max(cap.fifo_max, R(0x0a3d8030));
-		if (off < 2 * CAP_PERIOD && (off >= CAP_PERIOD) != next) {
-			/* The DMA has left half `next`: copy it out. */
-			if (lpm)
-				memcpy_fromio(cap_buf + cap_len,
-					      lpm_va + next * CAP_PERIOD, CAP_PERIOD);
-			else
-				memcpy(cap_buf + cap_len,
-				       (u8 *)va + next * CAP_PERIOD, CAP_PERIOD);
-			cap_len += CAP_PERIOD;
-			cap.halves++;
-			next ^= 1;
-			continue;
+		c = R(WRDMA0_CUR);
+		cap.rx_min = min(cap.rx_min, c);
+		cap.rx_max = max(cap.rx_max, c);
+		c = R(RDDMA1_CUR);
+		cap.tx_min = min(cap.tx_min, c);
+		cap.tx_max = max(cap.tx_max, c);
+		h = lp_half(RDDMA1_CUR, tx_phys, &ok);
+		if (tx_slot >= 0 && ok && h != tnext) {
+			/* The DMA has left half `tnext`: refill it. */
+			lp_tx_fill(tx_va + tnext * CAP_PERIOD / 2, &tframe,
+				   delay_fr);
+			cap.tx_halves++;
+			if (cap_len >= need && txq_pos >= txq_len)
+				extra++;
+			tnext ^= 1;
+			moved = true;
 		}
+		h = lp_half(WRDMA0_CUR, rx_phys, &ok);
+		if (ok && h != next && cap_len < need) {
+			/* The DMA has left half `next`: copy it out. */
+			memcpy(cap_buf + cap_len, rx_va + next * CAP_PERIOD,
+			       CAP_PERIOD);
+			cap_len += CAP_PERIOD;
+			cap.rx_halves++;
+			next ^= 1;
+			moved = true;
+		}
+		if (moved)
+			continue;
 		if (ktime_ms_delta(ktime_get(), t0) > ms + 200) {
 			ret = -ETIMEDOUT;
 			break;
 		}
 		usleep_range(300, 600);
 	}
-	cap.ctl = R(WRDMA0_CTL);
-	cap.raw_irq = R(0x0a3c9008);
-	cap.pcm = R(PCM_CTL(0));
-	lp_rxdma_off();
+	if (tx_slot >= 0)
+		lp_tx_idle(tx_va, CAP_PERIOD);
+	cap.raw0 = R(0x0a3c9008);
+	cap.raw1 = R(0x0a3ca008);
 	cap.err = ret;
-
-	/* A capture that never moved keeps the last buffer for inspection. */
-	if (!cap_len) {
-		if (lpm)
-			memcpy_fromio(cap_buf, lpm_va, 2 * CAP_PERIOD);
-		else
-			memcpy(cap_buf, va, 2 * CAP_PERIOD);
-		cap_len = 2 * CAP_PERIOD;
-	}
-	if (lpm)
-		iounmap(lpm_va);
-	else
-		dma_free_coherent(dev, 2 * CAP_PERIOD, va, phys);
 	return ret;
 }
+
+/* opendectcell/txq: write appends raw bytes, write of zero length clears. */
+static ssize_t lp_txq_write(struct file *f, const char __user *ubuf,
+			    size_t len, loff_t *ppos)
+{
+	ssize_t ret = len;
+
+	mutex_lock(&lp_lock);
+	if (*ppos == 0)
+		txq_len = 0;	/* each open+write sequence replaces the queue */
+	if (txq_len + len > TXQ_MAX)
+		ret = -ENOSPC;
+	else if (copy_from_user(txq + txq_len, ubuf, len))
+		ret = -EFAULT;
+	else {
+		txq_len += len;
+		*ppos += len;
+	}
+	mutex_unlock(&lp_lock);
+	return ret;
+}
+
+static ssize_t lp_txq_read(struct file *f, char __user *ubuf, size_t len,
+			   loff_t *ppos)
+{
+	ssize_t ret;
+
+	mutex_lock(&lp_lock);
+	ret = simple_read_from_buffer(ubuf, len, ppos, txq, txq_len);
+	mutex_unlock(&lp_lock);
+	return ret;
+}
+
+static const struct file_operations lp_txq_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_open,
+	.read = lp_txq_read,
+	.write = lp_txq_write,
+	.llseek = default_llseek,
+};
 
 static ssize_t lp_rx_read(struct file *f, char __user *ubuf, size_t len,
 			  loff_t *ppos)
@@ -522,7 +639,7 @@ static const struct file_operations lp_rx_fops = {
 static ssize_t lp_tdm_write(struct file *f, const char __user *ubuf,
 			    size_t len, loff_t *ppos)
 {
-	char buf[32] = {};
+	char buf[48] = {};
 	unsigned int ms;
 	int ret = 0;
 
@@ -530,19 +647,32 @@ static ssize_t lp_tdm_write(struct file *f, const char __user *ubuf,
 		return -EFAULT;
 	mutex_lock(&lp_lock);
 	if (!strncmp(buf, "capture ", 8)) {
-		if (sscanf(buf + 8, "%u", &ms) == 1)
-			ret = ms && ms <= CAP_MAX_MS ?
-			      lp_capture(ms, strstr(buf + 8, "lpm") != NULL) :
-			      -EINVAL;
+		const char *o;
+		int slot = -1;
+		unsigned int delay = 0;
+
+		o = strstr(buf + 8, "tx=");
+		if (o && sscanf(o + 3, "%d", &slot) != 1)
+			slot = 8;
+		o = strstr(buf + 8, "delay=");
+		if (o && sscanf(o + 6, "%u", &delay) != 1)
+			delay = CAP_MAX_MS + 1;
+		if (sscanf(buf + 8, "%u", &ms) == 1 && ms && ms <= CAP_MAX_MS &&
+		    slot < 8 && delay <= CAP_MAX_MS)
+			ret = lp_capture(ms, slot, delay);
 		else
 			ret = -EINVAL;
+	} else if (!strncmp(buf, "fill ", 5)) {
+		ret = kstrtou16(strim(buf + 5), 16, &tx_fill);
+		if (!ret && tx_va)
+			lp_tx_idle(tx_va, CAP_PERIOD);
 	} else if (sysfs_streq(buf, "start") && !lp_running) {
 		ret = lp_tdm_start();
 		lp_running = !ret;
 	} else if (sysfs_streq(buf, "stop") && lp_running) {
 		lp_tdm_stop();
 		lp_running = false;
-	} else if (strncmp(buf, "capture ", 8) &&
+	} else if (strncmp(buf, "capture ", 8) && strncmp(buf, "fill ", 5) &&
 		   !sysfs_streq(buf, "start") && !sysfs_streq(buf, "stop")) {
 		ret = -EINVAL;
 	}
@@ -563,14 +693,15 @@ static int lp_tdm_show(struct seq_file *m, void *v)
 		seq_printf(m, "tdm ctl rx %08x tx %08x\n", R(TDM_CTL(0)),
 			   R(TDM_CTL(1)));
 	}
-	seq_printf(m, "capture %s err %d bytes %zu halves %u polls %u\n",
-		   cap.lpm ? "lpm" : "ram", cap.err, cap_len, cap.halves,
+	seq_printf(m, "capture err %d bytes %zu rx halves %u tx slot %d halves %u polls %u\n",
+		   cap.err, cap_len, cap.rx_halves, cap.tx_slot, cap.tx_halves,
 		   cap.polls);
-	seq_printf(m, "dma base %08x cur first %08x min %08x max %08x ctl %08x irq raw %08x\n",
-		   cap.base, cap.cur_first, cap.cur_min, cap.cur_max, cap.ctl,
-		   cap.raw_irq);
-	seq_printf(m, "period fifo min %08x max %08x pcm ctl rx at end %08x\n",
-		   cap.fifo_min, cap.fifo_max, cap.pcm);
+	seq_printf(m, "rx cur %08x-%08x tx cur %08x-%08x irq raw %08x %08x\n",
+		   cap.rx_min, cap.rx_max, cap.tx_min, cap.tx_max, cap.raw0,
+		   cap.raw1);
+	seq_printf(m, "tx fill %04x\n", tx_fill);
+	seq_printf(m, "txq %zu bytes, sent %zu, first at frame %d\n", txq_len,
+		   min(txq_pos, txq_len), (int)cap.tx_first_frame);
 	mutex_unlock(&lp_lock);
 	return 0;
 }
@@ -635,6 +766,7 @@ static int lp_bench_init(void)
 	debugfs_create_file("tdm", 0600, lp_dir, NULL, &lp_tdm_fops);
 	debugfs_create_file("pins", 0400, lp_dir, NULL, &lp_pins_fops);
 	debugfs_create_file("rx", 0400, lp_dir, NULL, &lp_rx_fops);
+	debugfs_create_file("txq", 0600, lp_dir, NULL, &lp_txq_fops);
 	return 0;
 }
 
@@ -644,10 +776,8 @@ static void lp_bench_exit(void)
 
 	debugfs_remove_recursive(lp_dir);
 	mutex_lock(&lp_lock);
-	if (lp_running) {
-		lp_rxdma_off();
+	if (lp_running)
 		lp_tdm_stop();
-	}
 	lp_running = false;
 	mutex_unlock(&lp_lock);
 	for (i = 0; i < ARRAY_SIZE(lp_clk); i++) {
