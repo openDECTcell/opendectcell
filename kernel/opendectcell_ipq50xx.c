@@ -12,8 +12,9 @@
  * The PCM link is the IPQ5018's LPASS block; the host is the TDM clock
  * master [CR 4050/A-0010]. Mainline has no driver for its inside, so a bench
  * interface in debugfs (opendectcell/tdm, opendectcell/pins) brings up the
- * clocks, the master bit clock and the PCM interfaces without DMA, and
- * samples the bus pins, to see whether the chip answers. No uAPI change.
+ * clocks, the master bit clock and the PCM interfaces, samples the bus pins,
+ * and captures the RX side through write-DMA 0 by polling its position
+ * ("capture <ms> [lpm]", read back from opendectcell/rx). No uAPI change.
  *
  * Facts: docs/models/4050-DECT-analysis.md ([CR 4050/A-0003/0004/0011]).
  */
@@ -21,6 +22,7 @@
 #include <linux/clk-provider.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/dma-mapping.h>
 #include <linux/err.h>
 #include <linux/io.h>
 #include <linux/ktime.h>
@@ -35,6 +37,7 @@
 #include <linux/of.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
+#include <linux/vmalloc.h>
 
 #include <dt-bindings/clock/qcom,gcc-ipq5018.h>
 
@@ -351,22 +354,196 @@ static void lp_tdm_stop(void)
 	lp_pinmux(0);
 }
 
+/*
+ * RX capture through write-DMA 0 [CR 4050/A-0011 §5]: ping-pong buffer of
+ * 2 x 512 bytes (32 frames of 8 x 16 bit each), no interrupt. The CPU polls
+ * the current address every ~0.5 ms and copies each half once the DMA has
+ * left it; a half lasts 4 ms. The buffer is coherent kernel memory, or the
+ * LPASS low-power memory with "lpm".
+ */
+#define WRDMA0_CTL	0x0a3d8000
+#define WRDMA0_BASE	0x0a3d8004
+#define WRDMA0_BUFLEN	0x0a3d8008
+#define WRDMA0_CUR	0x0a3d800c
+#define WRDMA0_PER	0x0a3d8010
+#define WRDMA_IF_MASK	(0x1fu << 12)
+#define RX_DMA_CTL	0x00c6100eu	/* burst-8, 4 words/sample, primary, wm 8 */
+#define LPM_PHYS	0x0a250000
+#define CAP_PERIOD	512
+#define CAP_BYTES_MS	128		/* 8 kHz x 8 slots x 2 bytes */
+#define CAP_MAX_MS	2000
+
+static u8 *cap_buf;
+static size_t cap_len;
+static struct {
+	u32 base, cur_first, cur_min, cur_max, halves, polls, ctl, raw_irq;
+	u32 fifo_min, fifo_max, pcm;
+	int err;
+	bool lpm;
+} cap;
+
+static void lp_rxdma_off(void)
+{
+	W(WRDMA0_CTL, R(WRDMA0_CTL) & ~(WRDMA_IF_MASK | 1));
+}
+
+static int lp_capture(unsigned int ms, bool lpm)
+{
+	struct device *dev = dect.misc.this_device;
+	void __iomem *lpm_va = NULL;
+	void *va = NULL;
+	dma_addr_t phys = 0;
+	size_t need = (size_t)ms * CAP_BYTES_MS;
+	unsigned int next = 0, i;
+	ktime_t t0;
+	int ret = 0;
+
+	if (!lp_running)
+		return -ENOTCONN;
+	if (!cap_buf)
+		cap_buf = vmalloc(CAP_MAX_MS * CAP_BYTES_MS);
+	if (!cap_buf)
+		return -ENOMEM;
+	if (lpm) {
+		lpm_va = ioremap(LPM_PHYS, 2 * CAP_PERIOD);
+		phys = LPM_PHYS;
+		if (lpm_va)
+			memset_io(lpm_va, 0xee, 2 * CAP_PERIOD);
+	} else {
+		va = dma_alloc_coherent(dev, 2 * CAP_PERIOD, &phys, GFP_KERNEL);
+		if (va)
+			memset(va, 0xee, 2 * CAP_PERIOD);
+	}
+	if (!lpm_va && !va)
+		return -ENOMEM;
+
+	memset(&cap, 0, sizeof(cap));
+	cap.lpm = lpm;
+	cap_len = 0;
+
+	/*
+	 * The DMA only runs when armed while the interface is in reset, as in
+	 * AVM's start order: armed on a running interface its position never
+	 * moved (bench 2026-12-16). So the primary goes through reset around
+	 * the set-up; the chip keeps its clock from the secondary.
+	 */
+	W(PCM_CTL(0), R(PCM_CTL(0)) & ~PCM_RX_EN);
+	OR(PCM_CTL(0), PCM_RST | PCM_RX_RST);
+	/* Disable, reset, release, then base/length/period, control, enable. */
+	lp_rxdma_off();
+	W(WRDMA0_CTL, 0x80000000);
+	for (i = 0; i < 20; i++) {
+		W(WRDMA0_CTL, RX_DMA_CTL);
+		if (!(R(WRDMA0_CTL) & BIT(31)))
+			break;
+		msleep(1);
+	}
+	W(WRDMA0_BASE, (u32)phys & 0xfffffff0u);
+	W(WRDMA0_BUFLEN, 2 * CAP_PERIOD / 4 - 1);
+	W(WRDMA0_PER, CAP_PERIOD / 4 - 1);
+	W(WRDMA0_CTL, RX_DMA_CTL);
+	OR(WRDMA0_CTL, 1);
+	W(PCM_CTL(0), R(PCM_CTL(0)) & ~(PCM_RST | PCM_RX_RST));
+	OR(PCM_CTL(0), PCM_EN | PCM_RX_EN);
+
+	cap.base = R(WRDMA0_BASE);
+	cap.cur_first = R(WRDMA0_CUR);
+	cap.cur_min = ~0u;
+	cap.fifo_min = ~0u;
+	t0 = ktime_get();
+	while (cap_len < need) {
+		u32 cur = R(WRDMA0_CUR);
+		u32 off = cur - (u32)phys;
+
+		cap.polls++;
+		cap.cur_min = min(cap.cur_min, cur);
+		cap.cur_max = max(cap.cur_max, cur);
+		cap.fifo_min = min(cap.fifo_min, R(0x0a3d8030));
+		cap.fifo_max = max(cap.fifo_max, R(0x0a3d8030));
+		if (off < 2 * CAP_PERIOD && (off >= CAP_PERIOD) != next) {
+			/* The DMA has left half `next`: copy it out. */
+			if (lpm)
+				memcpy_fromio(cap_buf + cap_len,
+					      lpm_va + next * CAP_PERIOD, CAP_PERIOD);
+			else
+				memcpy(cap_buf + cap_len,
+				       (u8 *)va + next * CAP_PERIOD, CAP_PERIOD);
+			cap_len += CAP_PERIOD;
+			cap.halves++;
+			next ^= 1;
+			continue;
+		}
+		if (ktime_ms_delta(ktime_get(), t0) > ms + 200) {
+			ret = -ETIMEDOUT;
+			break;
+		}
+		usleep_range(300, 600);
+	}
+	cap.ctl = R(WRDMA0_CTL);
+	cap.raw_irq = R(0x0a3c9008);
+	cap.pcm = R(PCM_CTL(0));
+	lp_rxdma_off();
+	cap.err = ret;
+
+	/* A capture that never moved keeps the last buffer for inspection. */
+	if (!cap_len) {
+		if (lpm)
+			memcpy_fromio(cap_buf, lpm_va, 2 * CAP_PERIOD);
+		else
+			memcpy(cap_buf, va, 2 * CAP_PERIOD);
+		cap_len = 2 * CAP_PERIOD;
+	}
+	if (lpm)
+		iounmap(lpm_va);
+	else
+		dma_free_coherent(dev, 2 * CAP_PERIOD, va, phys);
+	return ret;
+}
+
+static ssize_t lp_rx_read(struct file *f, char __user *ubuf, size_t len,
+			  loff_t *ppos)
+{
+	ssize_t ret;
+
+	mutex_lock(&lp_lock);
+	ret = cap_buf ? simple_read_from_buffer(ubuf, len, ppos, cap_buf, cap_len)
+		      : 0;
+	mutex_unlock(&lp_lock);
+	return ret;
+}
+
+static const struct file_operations lp_rx_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_open,
+	.read = lp_rx_read,
+	.llseek = default_llseek,
+};
+
 static ssize_t lp_tdm_write(struct file *f, const char __user *ubuf,
 			    size_t len, loff_t *ppos)
 {
-	char buf[16] = {};
+	char buf[32] = {};
+	unsigned int ms;
 	int ret = 0;
 
 	if (copy_from_user(buf, ubuf, min(len, sizeof(buf) - 1)))
 		return -EFAULT;
 	mutex_lock(&lp_lock);
-	if (sysfs_streq(buf, "start") && !lp_running) {
+	if (!strncmp(buf, "capture ", 8)) {
+		if (sscanf(buf + 8, "%u", &ms) == 1)
+			ret = ms && ms <= CAP_MAX_MS ?
+			      lp_capture(ms, strstr(buf + 8, "lpm") != NULL) :
+			      -EINVAL;
+		else
+			ret = -EINVAL;
+	} else if (sysfs_streq(buf, "start") && !lp_running) {
 		ret = lp_tdm_start();
 		lp_running = !ret;
 	} else if (sysfs_streq(buf, "stop") && lp_running) {
 		lp_tdm_stop();
 		lp_running = false;
-	} else if (!sysfs_streq(buf, "start") && !sysfs_streq(buf, "stop")) {
+	} else if (strncmp(buf, "capture ", 8) &&
+		   !sysfs_streq(buf, "start") && !sysfs_streq(buf, "stop")) {
 		ret = -EINVAL;
 	}
 	mutex_unlock(&lp_lock);
@@ -386,6 +563,14 @@ static int lp_tdm_show(struct seq_file *m, void *v)
 		seq_printf(m, "tdm ctl rx %08x tx %08x\n", R(TDM_CTL(0)),
 			   R(TDM_CTL(1)));
 	}
+	seq_printf(m, "capture %s err %d bytes %zu halves %u polls %u\n",
+		   cap.lpm ? "lpm" : "ram", cap.err, cap_len, cap.halves,
+		   cap.polls);
+	seq_printf(m, "dma base %08x cur first %08x min %08x max %08x ctl %08x irq raw %08x\n",
+		   cap.base, cap.cur_first, cap.cur_min, cap.cur_max, cap.ctl,
+		   cap.raw_irq);
+	seq_printf(m, "period fifo min %08x max %08x pcm ctl rx at end %08x\n",
+		   cap.fifo_min, cap.fifo_max, cap.pcm);
 	mutex_unlock(&lp_lock);
 	return 0;
 }
@@ -449,6 +634,7 @@ static int lp_bench_init(void)
 	lp_dir = debugfs_create_dir("opendectcell", NULL);
 	debugfs_create_file("tdm", 0600, lp_dir, NULL, &lp_tdm_fops);
 	debugfs_create_file("pins", 0400, lp_dir, NULL, &lp_pins_fops);
+	debugfs_create_file("rx", 0400, lp_dir, NULL, &lp_rx_fops);
 	return 0;
 }
 
@@ -458,8 +644,10 @@ static void lp_bench_exit(void)
 
 	debugfs_remove_recursive(lp_dir);
 	mutex_lock(&lp_lock);
-	if (lp_running)
+	if (lp_running) {
+		lp_rxdma_off();
 		lp_tdm_stop();
+	}
 	lp_running = false;
 	mutex_unlock(&lp_lock);
 	for (i = 0; i < ARRAY_SIZE(lp_clk); i++) {
@@ -469,6 +657,8 @@ static void lp_bench_exit(void)
 			lp_clk[i] = NULL;
 		}
 	}
+	vfree(cap_buf);
+	cap_buf = NULL;
 	if (gcc_bcr)
 		iounmap(gcc_bcr);
 	if (tlmm)
@@ -626,6 +816,7 @@ static int __init dect_init(void)
 		gpiod_remove_lookup_table(board->gpio_lookup);
 		return ret;
 	}
+	dma_coerce_mask_and_coherent(dect.misc.this_device, DMA_BIT_MASK(32));
 	ret = lp_bench_init();
 	if (ret) {
 		lp_bench_exit();

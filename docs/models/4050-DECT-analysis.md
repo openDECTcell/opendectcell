@@ -165,6 +165,45 @@ the bit clock. The NOC QoS writes were not needed.
 So the STUB starts sending on the bus as soon as the host clocks it. Next comes RX/TX DMA, to read the
 control slot and check the 0xAA framing [CR 4050/A-0006].
 
+## 2f. RX capture: the control slot (2026-12-16)
+
+`echo "capture <ms> [lpm]" > opendectcell/tdm` runs write-DMA 0 with the A-0011 §5 values (control
+0x00C6100E, 2 × 512-byte ping-pong, buffer register 255, period register 127) and polls its position
+instead of taking the interrupt. The data comes out of `opendectcell/rx`.
+
+- **The DMA must be armed while the interface is in reset**, as in AVM's start order. Armed on a
+  running interface, its position never moved and the buffer stayed untouched. With the primary taken
+  through reset around the set-up, it runs at once: 75 halves in 300 ms, raw interrupt status 0x8000
+  (period).
+- Kernel memory (`dma_alloc_coherent`, physical 0x4Fxxxxxx) and the LPASS low-power memory 0x0A250000
+  both work. No XPU block and no NOC QoS write was needed on this box.
+- The sample order assumed in A-0011 (little-endian, slot 0 in the low half of the first word) gives a
+  consistent frame.
+
+Frame content, 8 × 16-bit slots, as LE words (chip in reset: all zero):
+
+| Slot | 0 | 1-3 | 4 | 5 | 6-7 |
+|---|---|---|---|---|---|
+| Content | **control**, idle 0xFFFF | 0xFEFE | linear samples around 0x01EF (audio channel at rest, *assumed*) | 0x4008 | 0x0000 |
+
+The first frames after the clock starts are all 0xFFFF (slots 0-5), then the constant pattern above
+within 2 ms. The 7520's frame has the same constants (0xFEFE, 0x4008, 0xFFFF idle), there with the
+loop-back word in slot 4 (`docs/stub-pcm-control-channel.md`).
+
+**Mails.** Reading slot 0 as a byte stream, **low byte first**, gives 0xAA-framed mails with correct
+checksums and consecutive sequence numbers, without the host sending anything:
+
+| Seq | L | Body (start) | Reading |
+|---|---|---|---|
+| 0 | 27 | `00 22 f1 ff 04 00 …` | primitive 0xFFF1, sub-command 4, to task 0x22 |
+| 1 | 4 | `00 14 18 f6 00 01` | primitive 0xF618 to task 0x14 |
+| 2 | 27 | `00 22 f1 ff 04 02 …` | 0xFFF1/4 again |
+| 3 | 4 | `00 14 18 f6 00 01` | 0xF618 again |
+
+That is the periodic status pair the 441 STUB sends (0xFFF1/4 then 0xF618), so the DCX81 STUB keeps
+the 441 framing and at least these primitives [CR 4050/A-0006]. All four came within 7 ms, about 3.7 s
+after the clock started; a second run gave the same four mails at the same time. The source task byte reads 0x00 here (0x23 on the 7520).
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -201,7 +240,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 |---|---|---|
 | P0 | Clean-room answers Q-0001…0009 in (**passed** 2026-12-15) | analysis side |
 | P1 | Firmware uploads and the chip answers (start handshake completes) (**upload passed** 2026-12-16; chip answers only once LPASS drives the clock, see P2) | Q-0002/0003/0004 |
-| P2 | LPASS drives FS/CLK as master (**passed** 2026-12-16; the chip sends data); then mails visible on the host-chip bus | Q-0005/0006/0010/0011, new kernel transport |
+| P2 | LPASS drives FS/CLK as master; then mails visible on the host-chip bus (**passed** 2026-12-16: valid 0xAA mails in RX slot 0, §2f) | Q-0005/0006/0010/0011, new kernel transport |
 | P3 | Mail set confirmed compatible, or the gap documented in an issue | Q-0007 |
 | P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) | P1-P3 |
 
