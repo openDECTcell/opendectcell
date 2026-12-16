@@ -51,9 +51,10 @@ dect_load_profile() {
 }
 dect_load_profile
 
-# The daemon's PCM device and frame size, where the profile names them;
-# otherwise the openDECTcell module's /dev/dect0 and its default frame.
-PCM_ARGS="${pcm_dev:+-d $pcm_dev}${pcm_slots:+ -c $pcm_slots}"
+# The daemon's PCM device, frame size and transmit filler, where the
+# profile names them; otherwise the openDECTcell module's /dev/dect0, its
+# default frame and 0xFF.
+PCM_ARGS="${pcm_dev:+-d $pcm_dev}${pcm_slots:+ -c $pcm_slots}${pcm_txidle:+ -a txidle=$pcm_txidle}"
 
 # A random registration PIN of pin_length digits: 8 (the most GAP allows),
 # 6 or 4. The package's uci-defaults script makes one at install; this is

@@ -230,6 +230,33 @@ So the control slot is slot 0 in both directions, the host-to-STUB element is th
 0xAA header, and the contact set (0xF600 → 0xF601, 0xFFF2, 0xF602) and the status pair (0xFFF1/4,
 0xF618) are the 441 ones [CR 4050/A-0006]. The radio stayed off: no mail that starts the MAC was sent.
 
+## 2h. /dev/dect0 transport and dect-stubd (2026-12-16)
+
+`kernel/opendectcell_ipq50xx.c` now offers the 7520's PCM interface (uAPI v2, unchanged): `PCM_CONFIG`
+(fixed 8 slots, 32 frames per block, delay 0, 2 halves), `PCM_STEP` (step 4 brings LPASS up, step 6
+starts the servicing), `read()` of `dect_pcm_block` records, `write()` of whole frames, `poll()`,
+`PCM_STATS`, `PCM_TX_FRAME`. A 1 ms hrtimer services the DMA halves in place of the interrupt. The
+transmit template defaults to 0xFFFF in slot 0 and 0x0000 elsewhere (§2g).
+
+`dect-stubd -c 8 -a txidle=0x00` (link mode, no `-g`, radio off) on the box:
+
+- the control-slot search finds **tx 0, rx 0** (answer 0xF601) in its second pass. The first pass
+  comes too early: the chip answers only once it has synced to the new clock, about 3.7 s after step 4;
+- after contact: 0xFFF2, 0xF602, then the status pair 0xFFF1/0xF618 every 5 s;
+- 30 s run: 27 mails, 0 sequence gaps, 0 checksum or framing errors; 7500 run-loop blocks, none lost
+  (the 186 blocks dropped all fall into the pause between search passes, when nothing reads);
+- load average 0.03.
+
+Two `dect-stubd` changes were needed, both without effect on the other boards' defaults:
+
+- the contact bursts of the search now fill the other slots with `-a txidle` (default 0xFF, as
+  before) instead of a fixed 0xFF, and `-a txidle` is applied before the search;
+- the search drops the transport's backlog before each contact. Without that, a backlog longer than
+  the 160 ms window pushed the answer into the next slot's window and the search reported tx 1.
+
+The board profile now carries `pcm_slots=8`, `pcm_txidle=0x00` and the reset line (GPIO 44); the init
+script passes `pcm_txidle` on as `-a txidle=`.
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -267,7 +294,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | P0 | Clean-room answers Q-0001…0009 in (**passed** 2026-12-15) | analysis side |
 | P1 | Firmware uploads and the chip answers (start handshake completes) (**upload passed** 2026-12-16; chip answers only once LPASS drives the clock, see P2) | Q-0002/0003/0004 |
 | P2 | LPASS drives FS/CLK as master; then mails visible on the host-chip bus (**passed** 2026-12-16: valid 0xAA mails in RX slot 0, §2f) | Q-0005/0006/0010/0011, new kernel transport |
-| P3 | Mail set confirmed compatible, or the gap documented in an issue (contact and status mails match the 441 set, §2g; the rest needs `dect-stubd` on a 4050 transport) | Q-0007 |
+| P3 | Mail set confirmed compatible, or the gap documented in an issue (contact and status mails match the 441 set, §2g; `dect-stubd` holds the link on `/dev/dect0`, §2h; radio bring-up and park not yet tried) | Q-0007 |
 | P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) | P1-P3 |
 
 Decision point after P0: if the DCX81 firmware does **not** speak the 441 mail protocol, the port
