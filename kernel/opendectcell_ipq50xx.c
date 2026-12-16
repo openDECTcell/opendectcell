@@ -7,12 +7,24 @@
  * unchanged. The DCX81 has no boot-mode strap. The firmware-load UART is
  * an ordinary tty (ttyMSM1, blsp1_uart2 on GPIO 11/12), which the
  * OpenWrt image enables in its device tree
- * (openwrt/target/qualcommax-fritzbox-4050-dect-uart.patch). The PCM link
- * (the IPQ5018's LPASS block) is not here yet.
+ * (openwrt/target/qualcommax-fritzbox-4050-dect-uart.patch).
  *
- * Facts: docs/models/4050-DECT-analysis.md ([CR 4050/A-0003/0004]).
+ * The PCM link is the IPQ5018's LPASS block; the host is the TDM clock
+ * master [CR 4050/A-0010]. Mainline has no driver for its inside, so a bench
+ * interface in debugfs (opendectcell/tdm, opendectcell/pins) brings up the
+ * clocks, the master bit clock and the PCM interfaces without DMA, and
+ * samples the bus pins, to see whether the chip answers. No uAPI change.
+ *
+ * Facts: docs/models/4050-DECT-analysis.md ([CR 4050/A-0003/0004/0011]).
  */
+#include <linux/clk.h>
+#include <linux/clk-provider.h>
+#include <linux/debugfs.h>
+#include <linux/delay.h>
 #include <linux/err.h>
+#include <linux/io.h>
+#include <linux/ktime.h>
+#include <linux/seq_file.h>
 #include <linux/fs.h>
 #include <linux/gpio/consumer.h>
 #include <linux/gpio/machine.h>
@@ -23,6 +35,8 @@
 #include <linux/of.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
+
+#include <dt-bindings/clock/qcom,gcc-ipq5018.h>
 
 #include "opendectcell.h"
 
@@ -62,6 +76,406 @@ struct opendectcell {
 };
 
 static struct opendectcell dect;
+
+/* ---- LPASS bench [CR 4050/A-0011] ------------------------------------ */
+
+#define GCC_PHYS	0x01800000	/* gcc: clock-controller@1800000 */
+#define GCC_LPASS_BCR_OFF 0x2e000
+#define TLMM_PHYS	0x01000000
+#define TLMM_SIZE	0x00030000
+#define LPASS_PHYS	0x0a000000	/* clock controller .. LPAIF + DMA */
+#define LPASS_SIZE	0x00400000
+
+static void __iomem *lp, *tlmm, *gcc_bcr;
+static struct clk *lp_clk[4];
+static bool lp_running;
+static DEFINE_MUTEX(lp_lock);
+static struct dentry *lp_dir;
+
+static inline void __iomem *A(u32 phys) { return lp + (phys - LPASS_PHYS); }
+static inline u32 R(u32 a) { return readl(A(a)); }
+static inline void W(u32 a, u32 v) { writel(v, A(a)); }
+static inline void OR(u32 a, u32 v) { writel(readl(A(a)) | v, A(a)); }
+
+/* M/N/D root: M, N, D at +8/+C/+10, config at +4, command (update) at +0. */
+static void lp_mnd(u32 root, u32 m, u32 n, u32 d, u32 cfg)
+{
+	W(root + 0x8, m);
+	W(root + 0xc, n);
+	W(root + 0x10, d);
+	OR(root + 0x4, cfg);
+	OR(root, 1);
+}
+
+static int lp_poll(u32 a, u32 bit, unsigned int step_ms, unsigned int tries)
+{
+	while (tries--) {
+		if (R(a) & bit)
+			return 0;
+		msleep(step_ms);
+	}
+	return -ETIMEDOUT;
+}
+
+static void lp_pll(u32 base, u32 refsel, u32 user, bool update)
+{
+	if (R(base))
+		return;	/* already running */
+	W(refsel, 0);
+	if (!update)
+		OR(base + 0x14, 0x4);
+	OR(base + 0x4, 25);
+	W(base + 0x8, 0x99999999);
+	W(base + 0xc, 0x99);
+	OR(base + 0x10, user);
+	OR(base, 0x2);
+	msleep(15);
+	if (update) {
+		OR(base, BIT(22));
+		msleep(15);
+	}
+	OR(base, 0x4);
+	msleep(update ? 15 : 5);
+}
+
+static void lp_pll_lock(u32 base)
+{
+	if (lp_poll(base, BIT(31), 1, 21))
+		pr_warn("openDECTcell: LPASS PLL %#x not locked\n", base);
+	OR(base, 1);
+	OR(base + 0x10, 0xf);
+}
+
+static int lp_gcc_on(void)
+{
+	static const unsigned int ids[4] = {
+		GCC_SNOC_LPASS_AXIM_CLK, GCC_SNOC_LPASS_SWAY_CLK,
+		GCC_LPASS_CORE_AXIM_CLK, GCC_LPASS_SWAY_CLK,
+	};
+	struct of_phandle_args spec = { .args_count = 1 };
+	struct clk *src;
+	unsigned int i;
+	int ret = 0;
+
+	spec.np = of_find_compatible_node(NULL, NULL, "qcom,gcc-ipq5018");
+	if (!spec.np)
+		return -ENODEV;
+
+	/* Release the LPASS block reset; no assert pulse on IPQ5018. */
+	writel(readl(gcc_bcr) & ~1u, gcc_bcr);
+
+	spec.args[0] = LPASS_AXIM_CLK_SRC;
+	src = of_clk_get_from_provider(&spec);
+	if (!IS_ERR(src)) {
+		clk_set_rate(src, 133333334);
+		clk_put(src);
+	}
+	spec.args[0] = LPASS_SWAY_CLK_SRC;
+	src = of_clk_get_from_provider(&spec);
+	if (!IS_ERR(src)) {
+		clk_set_rate(src, 66666667);
+		clk_put(src);
+	}
+	for (i = 0; i < ARRAY_SIZE(ids); i++) {
+		if (lp_clk[i])
+			continue;
+		spec.args[0] = ids[i];
+		lp_clk[i] = of_clk_get_from_provider(&spec);
+		if (IS_ERR(lp_clk[i])) {
+			ret = PTR_ERR(lp_clk[i]);
+			lp_clk[i] = NULL;
+			break;
+		}
+		ret = clk_prepare_enable(lp_clk[i]);
+		if (ret) {
+			clk_put(lp_clk[i]);
+			lp_clk[i] = NULL;
+			break;
+		}
+	}
+	of_node_put(spec.np);
+	return ret;
+}
+
+/* LPASS-internal clock init, in the order of [CR 4050/A-0011] §1a. */
+static int lp_cc_init(void)
+{
+	static const u32 roots[] = {
+		0x0a00f000, 0x0a010000, 0x0a011000, 0x0a012000, 0x0a013000,
+		0x0a014000, 0x0a015000, 0x0a016000, 0x0a019000, 0x0a01b000,
+		0x0a01d000, 0x0a020000, 0x0a021000, 0x0a022000, 0x0a035000,
+	};
+	static const u32 branches1[] = {
+		0x0a008004, 0x0a01f000, 0x0a01e000, 0x0a016098, 0x0a008004,
+		0x0a027000, 0x0a028000, 0x0a015014, 0x0a01c000, 0x0a023000,
+	};
+	static const u32 branches2[] = {
+		0x0a09d000, 0x0a035014, 0x0a21b000, 0x0a20b000,
+		0x0a020014, 0x0a021014, 0x0a022014,
+		0x0a00f01c, 0x0a00f018, 0x0a00f014,
+		0x0a01001c, 0x0a010018, 0x0a01101c, 0x0a011018,
+		0x0a019014,
+		0x0a035018, 0x0a03501c, 0x0a035020, 0x0a036000,
+		0x0a040000, 0x0a040004,
+		0x0a03a000, 0x0a03b000,
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(roots); i++) {
+		OR(roots[i], 0x2);
+		OR(roots[i], 0x1);
+	}
+	OR(0x0a033000, 1);
+
+	lp_pll(0x0a000000, 0x0a002000, 0x01100000, false);	/* audio */
+	lp_pll(0x0a001000, 0x0a003000, 0x01100100, true);	/* digital */
+
+	lp_mnd(0x0a010000, 1, 0xfffb, 0xfffa, 0x2600);	/* primary */
+	OR(0x0a010018, 0);
+	lp_mnd(0x0a011000, 1, 0xfffb, 0xfffa, 0x2600);	/* secondary */
+	OR(0x0a011018, 0);
+
+	lp_mnd(0x0a00f000, 1, 0xfb, 0xfa, 0x2600);	/* speaker */
+	lp_mnd(0x0a019000, 1, 0xfb, 0xfa, 0x0600);	/* PCM output enable */
+	lp_mnd(0x0a035000, 1, 0xfc, 0xfb, 0x0500);	/* QoS latency counter */
+	lp_mnd(0x0a015000, 1, 0xfd, 0xfc, 0x0500);	/* A/V timer */
+
+	lp_pll_lock(0x0a001000);
+	lp_pll_lock(0x0a000000);
+
+	lp_mnd(0x0a01d000, 1, 0xfc, 0xfb, 0x2100);	/* core */
+	OR(0x0a01a004, 0x0101);				/* sleep */
+	OR(0x0a01a000, 1);
+	lp_mnd(0x0a014000, 1, 0xfd, 0xfc, 0x2100);	/* always-on */
+	lp_mnd(0x0a016000, 1, 0xfe, 0xfd, 0x2100);	/* resampler */
+	for (i = 0; i < ARRAY_SIZE(branches1); i++)
+		W(branches1[i], 1);
+
+	/* Power switch (GDSC). */
+	OR(0x0a00b000, 0x5000);
+	OR(0x0a016098, 0x10);
+	OR(0x0a01e000, 0x210);
+	W(0x0a00b000, R(0x0a00b000) & ~1u);
+	if (lp_poll(0x0a00b000, BIT(31), 20, 30)) {
+		pr_err("openDECTcell: LPASS power switch did not come on\n");
+		return -ETIMEDOUT;
+	}
+	for (i = 0; i < ARRAY_SIZE(branches2); i++)
+		W(branches2[i], 1);
+
+	/* Reset pulses: low-power memory, then interface control. */
+	W(0x0a203000, 0x80000000);
+	W(0x0a203000, 0);
+	W(0x0a205000, 0x80000000);
+	W(0x0a205000, 0);
+	return 0;
+}
+
+#define PCM_CTL(i)	(0x0a3c1500 + 0x1000 * (i))
+#define PCM_SEL(i)	(0x0a3c1200 + 0x1000 * (i))
+#define TDM_CTL(i)	(0x0a3c1518 + 0x1000 * (i))
+#define PCM_RST		BIT(31)
+#define PCM_RX_RST	BIT(28)
+#define PCM_TX_RST	BIT(27)
+#define PCM_RX_EN	BIT(26)
+#define PCM_TX_EN	BIT(25)
+#define PCM_EN		BIT(24)
+
+static const unsigned int bus_pins[] = { 24, 25, 26, 28, 29, 30 };
+
+/* TLMM config: function in bits 2-5. Function 1 = audio_* on 24-30. */
+static void lp_pinmux(unsigned int func)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(bus_pins); i++) {
+		void __iomem *cfg = tlmm + 0x1000 * bus_pins[i];
+
+		writel((readl(cfg) & ~(0xfu << 2)) | (func << 2), cfg);
+	}
+}
+
+/* 8 slots x 16 bit, host master on the secondary, delay 0 [CR 4050/A-0011]. */
+static int lp_tdm_start(void)
+{
+	int ret;
+
+	ret = lp_gcc_on();
+	if (ret) {
+		pr_err("openDECTcell: LPASS GCC clocks failed (%d)\n", ret);
+		return ret;
+	}
+	ret = lp_cc_init();
+	if (ret)
+		return ret;
+
+	/* Master bit clock on the secondary: 122.88 MHz / 120 = 1.024 MHz. */
+	lp_mnd(0x0a011000, 1, 0xff88, 0xff87, 0x2600);
+	OR(0x0a011018, 0);
+	/* Mux: primary slave (1/1), secondary master (3/0). */
+	W(0x0a010020, 1);
+	W(0x0a08a000, 1);
+	W(0x0a011020, 3);
+	W(0x0a08b000, 0);
+
+	OR(PCM_CTL(1), PCM_RST | PCM_TX_RST);
+	OR(PCM_CTL(0), PCM_RST | PCM_RX_RST);
+	/* Secondary (TX, master). */
+	W(PCM_SEL(1), 1);
+	W(PCM_CTL(1), (R(PCM_CTL(1)) & ~0x43400u) | 0x42400u);
+	W(TDM_CTL(1), (R(TDM_CTL(1)) & 0x80000000u) | 0x4403c07fu);
+	W(0x0a3c2524, 0xff);
+	W(0x0a3c2528, 0x00010000);
+	/* Primary (RX, slave). */
+	W(PCM_SEL(0), 1);
+	W(PCM_CTL(0), (R(PCM_CTL(0)) & ~0x43800u) | 0x40800u);
+	W(TDM_CTL(0), (R(TDM_CTL(0)) & 0x80000000u) | 0x44001e7fu);
+	W(0x0a3c1520, 0xff);
+	W(0x0a3c1528, 0x00010001);
+	W(PCM_CTL(1), R(PCM_CTL(1)) & ~(PCM_RST | PCM_TX_RST));
+	W(PCM_CTL(0), R(PCM_CTL(0)) & ~(PCM_RST | PCM_RX_RST));
+
+	lp_pinmux(1);
+	OR(PCM_CTL(0), PCM_EN | PCM_RX_EN);
+	OR(PCM_CTL(1), PCM_EN | PCM_TX_EN);
+	return 0;
+}
+
+/* AVM's stop order; clocks, PLLs and mux stay as they are. */
+static void lp_tdm_stop(void)
+{
+	W(PCM_CTL(0), R(PCM_CTL(0)) & ~PCM_RX_EN);
+	W(PCM_CTL(1), R(PCM_CTL(1)) & ~PCM_TX_EN);
+	OR(PCM_CTL(1), PCM_RST | PCM_TX_RST);
+	OR(PCM_CTL(0), PCM_RST | PCM_RX_RST);
+	lp_pinmux(0);
+}
+
+static ssize_t lp_tdm_write(struct file *f, const char __user *ubuf,
+			    size_t len, loff_t *ppos)
+{
+	char buf[16] = {};
+	int ret = 0;
+
+	if (copy_from_user(buf, ubuf, min(len, sizeof(buf) - 1)))
+		return -EFAULT;
+	mutex_lock(&lp_lock);
+	if (sysfs_streq(buf, "start") && !lp_running) {
+		ret = lp_tdm_start();
+		lp_running = !ret;
+	} else if (sysfs_streq(buf, "stop") && lp_running) {
+		lp_tdm_stop();
+		lp_running = false;
+	} else if (!sysfs_streq(buf, "start") && !sysfs_streq(buf, "stop")) {
+		ret = -EINVAL;
+	}
+	mutex_unlock(&lp_lock);
+	return ret ? ret : len;
+}
+
+static int lp_tdm_show(struct seq_file *m, void *v)
+{
+	mutex_lock(&lp_lock);
+	seq_printf(m, "running %d\n", lp_running);
+	if (lp_running) {
+		seq_printf(m, "audio pll mode %08x digital pll mode %08x gdsc %08x\n",
+			   R(0x0a000000), R(0x0a001000), R(0x0a00b000));
+		seq_printf(m, "sec root cmd %08x cfg %08x  pcm ctl rx %08x tx %08x\n",
+			   R(0x0a011000), R(0x0a011004), R(PCM_CTL(0)),
+			   R(PCM_CTL(1)));
+		seq_printf(m, "tdm ctl rx %08x tx %08x\n", R(TDM_CTL(0)),
+			   R(TDM_CTL(1)));
+	}
+	mutex_unlock(&lp_lock);
+	return 0;
+}
+
+static int lp_tdm_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, lp_tdm_show, NULL);
+}
+
+static const struct file_operations lp_tdm_fops = {
+	.owner = THIS_MODULE,
+	.open = lp_tdm_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+	.write = lp_tdm_write,
+};
+
+/* Sample the TLMM input bits of the bus pins for ~200 ms, count edges. */
+static int lp_pins_show(struct seq_file *m, void *v)
+{
+	unsigned int edges[ARRAY_SIZE(bus_pins)] = {}, high[ARRAY_SIZE(bus_pins)] = {};
+	u32 last[ARRAY_SIZE(bus_pins)];
+	unsigned int i, n = 0;
+	ktime_t t0 = ktime_get(), t1;
+	s64 us;
+
+	for (i = 0; i < ARRAY_SIZE(bus_pins); i++)
+		last[i] = readl(tlmm + 0x1000 * bus_pins[i] + 4) & 1;
+	do {
+		for (i = 0; i < ARRAY_SIZE(bus_pins); i++) {
+			u32 b = readl(tlmm + 0x1000 * bus_pins[i] + 4) & 1;
+
+			edges[i] += b != last[i];
+			high[i] += b;
+			last[i] = b;
+		}
+		n++;
+		if (!(n & 0xfff))
+			cond_resched();
+		t1 = ktime_get();
+	} while (ktime_us_delta(t1, t0) < 200000);
+	us = ktime_us_delta(t1, t0);
+	seq_printf(m, "%u samples/pin in %lld us\n", n, us);
+	for (i = 0; i < ARRAY_SIZE(bus_pins); i++)
+		seq_printf(m, "gpio%u: edges %u (%lld/s) high %u%% func %u\n",
+			   bus_pins[i], edges[i], edges[i] * 1000000LL / us,
+			   high[i] * 100 / n,
+			   (readl(tlmm + 0x1000 * bus_pins[i]) >> 2) & 0xf);
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(lp_pins);
+
+static int lp_bench_init(void)
+{
+	lp = ioremap(LPASS_PHYS, LPASS_SIZE);
+	tlmm = ioremap(TLMM_PHYS, TLMM_SIZE);
+	gcc_bcr = ioremap(GCC_PHYS + GCC_LPASS_BCR_OFF, 4);
+	if (!lp || !tlmm || !gcc_bcr)
+		return -ENOMEM;
+	lp_dir = debugfs_create_dir("opendectcell", NULL);
+	debugfs_create_file("tdm", 0600, lp_dir, NULL, &lp_tdm_fops);
+	debugfs_create_file("pins", 0400, lp_dir, NULL, &lp_pins_fops);
+	return 0;
+}
+
+static void lp_bench_exit(void)
+{
+	unsigned int i;
+
+	debugfs_remove_recursive(lp_dir);
+	mutex_lock(&lp_lock);
+	if (lp_running)
+		lp_tdm_stop();
+	lp_running = false;
+	mutex_unlock(&lp_lock);
+	for (i = 0; i < ARRAY_SIZE(lp_clk); i++) {
+		if (lp_clk[i]) {
+			clk_disable_unprepare(lp_clk[i]);
+			clk_put(lp_clk[i]);
+			lp_clk[i] = NULL;
+		}
+	}
+	if (gcc_bcr)
+		iounmap(gcc_bcr);
+	if (tlmm)
+		iounmap(tlmm);
+	if (lp)
+		iounmap(lp);
+}
 
 static int dect_open(struct inode *inode, struct file *file)
 {
@@ -212,12 +626,20 @@ static int __init dect_init(void)
 		gpiod_remove_lookup_table(board->gpio_lookup);
 		return ret;
 	}
+	ret = lp_bench_init();
+	if (ret) {
+		lp_bench_exit();
+		misc_deregister(&dect.misc);
+		gpiod_remove_lookup_table(board->gpio_lookup);
+		return ret;
+	}
 	pr_info("openDECTcell: chip control loaded for %s\n", board->compatible);
 	return 0;
 }
 
 static void __exit dect_exit(void)
 {
+	lp_bench_exit();
 	misc_deregister(&dect.misc);
 	mutex_lock(&dect.lock);
 	dect_close_locked(&dect);

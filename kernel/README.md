@@ -19,7 +19,7 @@ target gets one or the other, never both.
 | [opendectcell_pcm.c](opendectcell_pcm.c) | The PCM/TDM path through the IPQ4019 audio block (ADSS): clocks, pins, TDM slave setup, MBOX DMA rings, receive and transmit, the stepwise bring-up | 7520 / 7530 |
 | [opendectcell_pcm.h](opendectcell_pcm.h) | Interface between the two files above: `struct dect_pcm_board` (physical addresses, IRQ, pins) and the `dect_pcm_*` functions | 7520 / 7530 |
 | [opendectcell_lantiq.c](opendectcell_lantiq.c) | Module entry, board table, `/dev/dect0` for reset and boot strap only; no audio | 7412, 7362 SL (Lantiq VR9) |
-| [opendectcell_ipq50xx.c](opendectcell_ipq50xx.c) | Module entry, board table, `/dev/dect0` for the chip reset only (the DCX81 has no strap); no audio yet. Build with `OPENDECTCELL_IPQ50XX=1` | 4050 (IPQ5018), draft |
+| [opendectcell_ipq50xx.c](opendectcell_ipq50xx.c) | Module entry, board table, `/dev/dect0` for the chip reset (the DCX81 has no strap); LPASS bring-up as TDM master in debugfs (`opendectcell/tdm`, `opendectcell/pins`), no DMA yet. Build with `OPENDECTCELL_IPQ50XX=1` | 4050 (IPQ5018), draft |
 | [include/uapi/opendectcell.h](include/uapi/opendectcell.h) | The userspace interface of `/dev/dect0`: ioctl numbers, structures, block format | all |
 | [include/uapi/ssc_pcm.h](include/uapi/ssc_pcm.h) | A copy of the uapi of `kmod-lantiq-ssc-pcm` (`/dev/ssc-pcm0`, version 3), which `dect-stubd` uses on the 7412. Not ours to change here | 7412 |
 

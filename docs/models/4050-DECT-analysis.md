@@ -139,6 +139,32 @@ OpenWrt commit. With that image the box has `ttyMSM1` at `78b0000`, GPIO 11/12 a
   [CR 4050/A-0010]. Register-level bring-up asked in Q-4050-0011.
 - After every test the chip was held in reset again (GPIO 44 low).
 
+## 2e. LPASS as TDM master (2026-12-16)
+
+`kernel/opendectcell_ipq50xx.c` has a bench interface in debugfs (`opendectcell/tdm`: `start`/`stop`;
+`opendectcell/pins`: samples the TLMM inputs of GPIO 24-26/28-30 for 200 ms). `start` follows
+[CR 4050/A-0011]:
+- GCC clocks through the clock framework, release of the LPASS BCR;
+- LPASS clock init with both PLLs and the power switch;
+- 1.024 MHz on the secondary root, mux secondary master / primary slave;
+- PCM/TDM words for 8 slots, delay 0, no DMA;
+- pins 24-30 to function 1.
+
+| Test | GPIO 24 / 28 (CLK) | GPIO 25 / 29 (FS) | GPIO 26 (data chip→SoC) |
+|---|---|---|---|
+| Chip in reset, LPASS off | no edges | no edges | no edges |
+| Chip in reset, LPASS started | ~633 k edges/s, 50 % high | ~10.9 k edges/s | no edges |
+| STUB loaded, LPASS off | no edges | no edges | no edges |
+| STUB loaded, LPASS started | ~634 k edges/s | ~10.9 k edges/s | **~116 k edges/s, 51 % high**, steady over 6 s |
+
+Sampling ran at about 700 kS/s, so the 1.024 MHz clock shows up aliased and the 1-bit FS pulse is
+partly missed. Both fit 1.024 MHz / 8 kHz. The RX and TX clock pins carry the same signal, so they are
+tied together on the board. The audio PLL locks; the digital PLL reports no lock and is not used for
+the bit clock. The NOC QoS writes were not needed.
+
+So the STUB starts sending on the bus as soon as the host clocks it. Next comes RX/TX DMA, to read the
+control slot and check the 0xAA framing [CR 4050/A-0006].
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -175,7 +201,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 |---|---|---|
 | P0 | Clean-room answers Q-0001…0009 in (**passed** 2026-12-15) | analysis side |
 | P1 | Firmware uploads and the chip answers (start handshake completes) (**upload passed** 2026-12-16; chip answers only once LPASS drives the clock, see P2) | Q-0002/0003/0004 |
-| P2 | LPASS drives FS/CLK as master; then mails visible on the host-chip bus | Q-0005/0006/0010/0011, new kernel transport |
+| P2 | LPASS drives FS/CLK as master (**passed** 2026-12-16; the chip sends data); then mails visible on the host-chip bus | Q-0005/0006/0010/0011, new kernel transport |
 | P3 | Mail set confirmed compatible, or the gap documented in an issue | Q-0007 |
 | P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) | P1-P3 |
 
