@@ -437,7 +437,10 @@ ssize_t pcm_write(struct stubd *s, const uint8_t *frames, size_t len,
  * Send a mail: encode the transmit element (libopendectcell), two bytes per frame
  * in the transmit control slot. Once run_loop() runs, the bytes join the
  * control-slot queue that tx_block() drains; before that (probing, bring-up)
- * they go out at once in a burst of frames, idle (0xFF) elsewhere.
+ * they go out at once in a burst of frames, the other slots at the transmit
+ * filler (-a txidle, default 0xFF) as in the run loop's templates: the
+ * 4050's STUB ignores a mail while its loop-back slot reads 0xFFFF
+ * (docs/models/4050-DECT-analysis.md §2g).
  */
 int send_mail(struct stubd *s, unsigned int tx_slot,
 		     const struct dect_mail *m)
@@ -480,7 +483,7 @@ int send_mail(struct stubd *s, unsigned int tx_slot,
 	frames = malloc(nf * fb);
 	if (!frames)
 		return -1;
-	memset(frames, 0xff, nf * fb);
+	memset(frames, s->tx_idle, nf * fb);
 	for (k = 0; k < nf; k++)
 		memcpy(frames + k * fb + tx_slot * 2u, el + 2u * k, 2);
 	w = pcm_write(s, frames, nf * fb, 1);
@@ -706,6 +709,17 @@ int find_control_slot(struct stubd *s, unsigned int fpb)
 		ssize_t n;
 		size_t frames;
 
+		/*
+		 * Drop what the transport queued before this contact: it
+		 * cannot hold the answer, and a backlog longer than the
+		 * window below (PROBE_BLOCKS) pushes the answer into the next
+		 * slot's window, so the search locks onto the wrong transmit
+		 * slot (4050, 2026-12-16: "tx 1, rx 0").
+		 */
+		for (rx = 0; rx < 64u; rx++)
+			if (read_frames(s, PROBE_BLOCKS, data, cap, 0) <
+			    (ssize_t)cap)
+				break;
 		dect_session_contact_mail(&s->sess, &cm);
 		if (send_mail(s, tx, &cm)) {
 			if (s->verbose)

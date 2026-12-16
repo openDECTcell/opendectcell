@@ -1426,6 +1426,11 @@ int main(int argc, char **argv)
 		perror(dev);
 		return 1;
 	}
+	/* Before the control-slot search: its contact bursts use them too. */
+	if (s.audio.have_tx_idle)
+		s.tx_idle = s.audio.tx_idle;
+	if (s.audio.have_voice_idle)
+		s.tx_voice_idle = s.audio.tx_voice_idle;
 	if (bring_up(&s, &cfg))
 		goto out;
 	fpb = cfg.frames_per_block;
@@ -1565,10 +1570,6 @@ int main(int argc, char **argv)
 			       s.audio.play_len,
 			       (double)s.audio.play_len / 8000.0);
 	}
-	if (s.audio.have_tx_idle)
-		s.tx_idle = s.audio.tx_idle;
-	if (s.audio.have_voice_idle)
-		s.tx_voice_idle = s.audio.tx_voice_idle;
 	if (s.do_register)
 		s.rand_fd = open("/dev/urandom", O_RDONLY);
 	if (s.voice_path) {
