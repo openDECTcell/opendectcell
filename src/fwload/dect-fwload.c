@@ -127,6 +127,19 @@ static int dev_write(void *ctx, const uint8_t *buf, size_t len)
 		if (n < 0) {
 			if (errno == EINTR)
 				continue;
+			if (errno == EAGAIN) {
+				/* The port is non-blocking and the tty buffer
+				 * is full: a large first level at 9600 baud
+				 * (DCX81) does not fit. Wait for room. */
+				struct pollfd p = { .fd = d->uart,
+						    .events = POLLOUT };
+				int r = poll(&p, 1, 15000);
+				if (r < 0 && errno != EINTR)
+					return -errno;
+				if (r == 0)
+					return -ETIMEDOUT;
+				continue;
+			}
 			return -errno;
 		}
 		buf += n;

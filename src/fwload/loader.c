@@ -240,9 +240,10 @@ int fwl_stage1_dcx81(const struct fwl_io *io, const struct fwi_image *img,
 
 	const uint8_t cmd[8] = { 0x11, 0xBA, 0x5E, 0xBA,
 				 img->data[0], img->data[1], 0x00, 0x00 };
-	if ((r = io->write(io->ctx, cmd, sizeof(cmd))))
-		return r;
-	return io->write(io->ctx, img->data + 2, img->len - 3);
+	if ((r = io->write(io->ctx, cmd, sizeof(cmd))) ||
+	    (r = io->write(io->ctx, img->data + 2, img->len - 3)))
+		logf_(io, "sending the DCX81 first level failed (%d)", r);
+	return r;
 }
 
 /* Reset sequence before a stage-1 attempt (§2). */
