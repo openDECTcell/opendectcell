@@ -117,6 +117,27 @@ alias (and later describes the DECT reset and the LPASS PCM block); (b) a polled
 `kmod-opendectcell-ipq50xx` with its own device node, which also needs a second transport in
 `dect-fwload`. (a) is preferred: the PCM transport needs DT resources (LPASS clocks, pins) anyway.
 
+Done on 2026-12-16 with (a): `openwrt/target/qualcommax-fritzbox-4050-dect-uart.patch` on the same
+OpenWrt commit. With that image the box has `ttyMSM1` at `78b0000`, GPIO 11/12 are muxed to
+`blsp1_uart0`, and the console is unchanged.
+
+## 2d. First uploads (2026-12-16)
+
+- After the reset is released, GPIO 12 goes high and the chip sends `00 'HELLO DCX81' 00` at 9600
+  baud. 19200 to 115200 give only framing errors (zeros).
+- `dect-fwload` first failed because the non-blocking UART returned `EAGAIN` on the 8.5 KB first
+  level at 9600 baud. That was taken as a protocol error, and the loader waited for a banner again
+  without a reset. `dev_write` now waits for room (`POLLOUT`, 15 s) instead. 441 uploads did not hit
+  this path.
+- With that fix, three runs in a row passed on the first attempt. Stage 1 took about 9 s at 9600, then
+  stage 2 at 460800 got STX, ACK and a matching XOR. Factory record from `mtd0` 0x480000: 3 TLVs patched,
+  tag 7 = 0x20.
+- After loading, nothing arrives on `ttyMSM1`, as the CR says. GPIO 24/25/26 (TDM CLK/FS/data) show
+  **no edges** for 30 s, sampled as TLMM inputs at about 350 kS/s through the GPIO character device.
+  The vendor's loader expects the chip to drive FS/CLK at this point [CR 4050/A-0003]. Asked in
+  Q-4050-0010.
+- After every test the chip was held in reset again (GPIO 44 low).
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -132,6 +153,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | Q-4050-0007 | Mail set vs. `docs/stub-api.md` |
 | Q-4050-0008 | Factory data location and hand-over |
 | Q-4050-0009 | Speech path and codec |
+| Q-4050-0010 | What starts the TDM clock after loading |
 
 ## 4. What the port touches (per AGENTS.md §1b)
 
@@ -150,7 +172,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | Gate | Pass condition | Depends on |
 |---|---|---|
 | P0 | Clean-room answers Q-0001…0009 in (**passed** 2026-12-15) | analysis side |
-| P1 | Firmware uploads and the chip answers (start handshake completes) | Q-0002/0003/0004 |
+| P1 | Firmware uploads and the chip answers (start handshake completes) (**upload passed** 2026-12-16; TDM clock missing, Q-0010) | Q-0002/0003/0004 |
 | P2 | Mails visible on the host-chip bus | Q-0005/0006, new kernel transport |
 | P3 | Mail set confirmed compatible, or the gap documented in an issue | Q-0007 |
 | P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) | P1-P3 |
