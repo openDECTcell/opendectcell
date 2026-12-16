@@ -29,9 +29,10 @@ endef
 
 define Package/opendectcell
   $(call Package/opendectcell/Default)
-  TITLE:=DECT base station for the FRITZ!Box 7520/7530 and 7412
-  DEPENDS:=@(TARGET_ipq40xx||TARGET_lantiq_xrx200) \
+  TITLE:=DECT base station for the FRITZ!Box 7520/7530, 7412 and 4050
+  DEPENDS:=@(TARGET_ipq40xx||TARGET_lantiq_xrx200||TARGET_qualcommax_ipq50xx) \
 	+TARGET_ipq40xx:kmod-opendectcell-ipq40xx \
+	+TARGET_qualcommax_ipq50xx:kmod-opendectcell-ipq50xx \
 	+TARGET_lantiq_xrx200:kmod-opendectcell-lantiq \
 	+TARGET_lantiq_xrx200:kmod-lantiq-ssc-pcm
 endef
@@ -126,6 +127,22 @@ define KernelPackage/opendectcell-ipq40xx/description
   (/dev/dect0). Not loaded at boot; the opendectcell service loads it.
 endef
 
+# The 4050's module is a draft (kernel/README.md): its /dev/dect0 runs the
+# DCX81's PCM link, but voice slots and the radio are not verified yet.
+define KernelPackage/opendectcell-ipq50xx
+  SUBMENU:=Voice over IP
+  TITLE:=FRITZ!Box 4050 DECT chip control and PCM/TDM (draft)
+  URL:=https://github.com/openDECTcell/opendectcell
+  DEPENDS:=@TARGET_qualcommax_ipq50xx
+  FILES:=$(PKG_BUILD_DIR)/kernel/opendectcell.ko
+endef
+
+define KernelPackage/opendectcell-ipq50xx/description
+  Kernel module for opendectcell on the FRITZ!Box 4050 (draft): the DECT
+  chip's reset and the PCM/TDM link through the IPQ5018 LPASS (/dev/dect0).
+  Not loaded at boot; the opendectcell service loads it.
+endef
+
 define KernelPackage/opendectcell-lantiq
   SUBMENU:=Voice over IP
   TITLE:=FRITZ!Box 7412 and 7362 SL DECT chip control
@@ -144,6 +161,9 @@ endef
 ifdef CONFIG_TARGET_lantiq_xrx200
   OPENDECTCELL_KMOD_ARGS:=OPENDECTCELL_LANTIQ=1
 endif
+ifdef CONFIG_TARGET_qualcommax_ipq50xx
+  OPENDECTCELL_KMOD_ARGS:=OPENDECTCELL_IPQ50XX=1
+endif
 
 # A board profile ships with the target it runs on, so a 7520 does not carry the
 # 7412's and the other way round. The 7362 SL's rides in its own package, below.
@@ -152,6 +172,9 @@ ifdef CONFIG_TARGET_ipq40xx
 endif
 ifdef CONFIG_TARGET_lantiq_xrx200
   OPENDECTCELL_BOARDS:=avm,fritz7412
+endif
+ifdef CONFIG_TARGET_qualcommax_ipq50xx
+  OPENDECTCELL_BOARDS:=avm,fritzbox-4050
 endif
 
 define Build/Compile/baresip
@@ -244,3 +267,4 @@ $(eval $(call BuildPackage,opendectcell-carddav))
 $(eval $(call BuildPackage,opendectcell-fritz7362sl))
 $(eval $(call KernelPackage,opendectcell-ipq40xx))
 $(eval $(call KernelPackage,opendectcell-lantiq))
+$(eval $(call KernelPackage,opendectcell-ipq50xx))

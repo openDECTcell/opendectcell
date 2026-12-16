@@ -1,5 +1,6 @@
 # openDECTcell board profile: AVM FRITZ!Box 4050 (IPQ5018, DSPG DCX81). DRAFT, NOT WORKING.
-# Installed as /usr/share/opendectcell/boards/avm,fritzbox-4050 (not packaged yet).
+# Installed as /usr/share/opendectcell/boards/avm,fritzbox-4050 by the package opendectcell
+# on qualcommax/ipq50xx.
 # Keys: see docs/hardware-abstraction.md section 4. Sources and status of every value:
 # docs/models/4050-DECT-analysis.md. TODO values wait for hardware tests; do not guess them.
 

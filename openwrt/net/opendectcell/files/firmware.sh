@@ -40,6 +40,8 @@ KNOWN_FW="
 72f8e27a0d01c301a05a8b373a71887af882a6cebcb1a30bd4a435580e1045f2 dectfw_firstlevel_441-06.88-7412.hex
 4fabee65d07a3214f9083de81ae54089f01bbfccb4cdbb672f37487a09cdfaa6 dectfw_secondlevel_441-06.88-7412.hex
 8aae3b5e3450fd2c9999e003068e786096c11d8ef53f7d47c25cebd057a797d3 dectfw_secondlevel_441-07.18-7362sl.hex
+219792bd7257a577f208f34cb6e414a8d6b5bd6336016939d2a845c3428e2ed5 dectfw_firstlevel_DCX81_fast-08.51-4050.hex
+a4ff5039a58119b5af80f1afd6ab037437f3f4e29f972e98263d3976b57b1132 dectfw_secondlevel_DCX81-08.51-4050.hex
 "
 
 # the 7520 defaults of the init script, where no board profile is found

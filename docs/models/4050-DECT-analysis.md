@@ -278,6 +278,29 @@ closed, no handset stores), then the chip back into reset:
 **Not verified:** that the base actually beacons. No handset or DECT receiver was at hand, and the
 0xF602/0xF623 parameters were not logged (they carry identity data).
 
+## 2j. Packages and LuCI on the box (2026-12-16, radio off)
+
+`opendectcell`, `kmod-opendectcell-ipq50xx` and `luci-app-opendectcell` built for
+`qualcommax/ipq50xx` in the buildroot of the box's image (OpenWrt snapshot, kernel 6.18.67) and
+installed with `apk add`, `enabled` left at 0:
+
+- the package carries the board profile; the init script and `firmware.sh` find it through
+  `/tmp/sysinfo/board_name`; `/dev/ttyMSM1` and the reset line's GPIO chip (`1000000.pinctrl`)
+  are there;
+- `firmware.sh status` reports both DCX81 files in `/etc/opendectcell/firmware` as `ok` against
+  the profile's pins; the init script's `KNOWN_FW` now holds the two hashes too, so an enabled
+  service would not refuse them;
+- `/etc/init.d/opendectcell start` with `enabled=0` starts nothing: no `dect-stubd`, no procd
+  instance, the chip stays in reset;
+- the uci-defaults ran (PIN made, no getty on `ttyMSM1` to disable);
+- uhttpd serves both views; the LuCI menu has Network > DECT and Status > DECT;
+  `tests/test_luci_acl.py` passes. The pages were **not** opened in a browser (that needs the
+  owner's login), so the ACL is checked by the test, not on the box.
+
+The release script (`tools/release/build.sh qualcommax/ipq50xx`) knows the target, but needs a
+release SDK with the 4050's load-UART DTS change (`openwrt/target/`), which no OpenWrt release
+has yet.
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -304,7 +327,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | Kernel | New module `kmod-opendectcell-ipq50xx` (`kernel/opendectcell_ipq50xx.c`): board table, reset/strap, transport | no (new target) |
 | `dect-fwload` | The DCX81 start handshake in `src/fwload/loader.c`, chosen by family, so `441` uploads stay byte-identical | **yes**: needs a test that the 441 path is unchanged |
 | `tools/dect-fw-extract.py` | Read the 4050 image format, know its firmware hashes | yes (additive) |
-| Packaging | `TARGET_qualcommax_ipq50xx` in `openwrt/net/opendectcell/Makefile`, new kmod package | yes (additive) |
+| Packaging | `TARGET_qualcommax_ipq50xx` in `openwrt/net/opendectcell/Makefile`, new kmod package (**done** 2026-12-16, installed on the box, §2j) | yes (additive) |
 | `dect-stubd` | Only if framing differs (Q-0006); a board key, never a build flag | yes |
 | `libopendectcell` | **Not touched.** If the mail set differs (Q-0007), open an issue with the evidence | yes |
 
