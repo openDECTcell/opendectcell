@@ -257,6 +257,27 @@ Two `dect-stubd` changes were needed, both without effect on the other boards' d
 The board profile now carries `pcm_slots=8`, `pcm_txidle=0x00` and the reset line (GPIO 44); the init
 script passes `pcm_txidle` on as `-a txidle=`.
 
+## 2i. First radio run (2026-12-16, agreed with the owner)
+
+`dect-stubd -c 8 -g -P @<random PIN file> -s "" -t 30 -a txidle=0x00,led=…` (base mode, registration
+closed, no handset stores), then the chip back into reset:
+
+- the control-slot search found tx 0 / rx 0 as before; after contact the daemon sent its bring-up set
+  (0x0153, 0x0169, 0x0157 from task 0x14; 0x015B and 0x022C from 0x22);
+- the STUB answered with one more **0xF602** right after the bring-up and one after the park, the
+  pattern the 441 STUBs show (`docs/7412-spi-tdm-and-loader.md`);
+- from the bring-up on, the periodic reports carry a new **0xF623** (14 parameter bytes) next to
+  0xFFF1/0xF618, every 5 s, which the radio-off runs never showed;
+- at -t the daemon queued the park (0x022C, 0x015B), which was on the wire 4 ms later; 41 mails,
+  0 sequence gaps, 0 checksum errors, no block lost in the run loop;
+- the dect-stubd park read-back did not run: it reads addresses of the 06.88 / 441 STUB and is only
+  used for known builds. The daemon reports 0x015B and 0x022C as "not verified", as on the other
+  boards (`docs/verification-gap.md`). After the run the chip was held in reset (GPIO 44 low), so the
+  radio is off for certain.
+
+**Not verified:** that the base actually beacons. No handset or DECT receiver was at hand, and the
+0xF602/0xF623 parameters were not logged (they carry identity data).
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -295,7 +316,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | P1 | Firmware uploads and the chip answers (start handshake completes) (**upload passed** 2026-12-16; chip answers only once LPASS drives the clock, see P2) | Q-0002/0003/0004 |
 | P2 | LPASS drives FS/CLK as master; then mails visible on the host-chip bus (**passed** 2026-12-16: valid 0xAA mails in RX slot 0, §2f) | Q-0005/0006/0010/0011, new kernel transport |
 | P3 | Mail set confirmed compatible, or the gap documented in an issue (contact and status mails match the 441 set, §2g; `dect-stubd` holds the link on `/dev/dect0`, §2h; radio bring-up and park not yet tried) | Q-0007 |
-| P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) | P1-P3 |
+| P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) (radio bring-up and park mails accepted 2026-12-16, beacon not verified, §2i) | P1-P3 |
 
 Decision point after P0: if the DCX81 firmware does **not** speak the 441 mail protocol, the port
 needs a second chip-interface layer in `dect-stubd`; that has to be agreed with the maintainers
