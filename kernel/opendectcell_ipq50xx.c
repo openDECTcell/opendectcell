@@ -32,9 +32,13 @@
 #include <linux/fs.h>
 #include <linux/gpio/consumer.h>
 #include <linux/gpio/machine.h>
+#include <linux/hrtimer.h>
 #include <linux/kernel.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
+#include <linux/poll.h>
+#include <linux/spinlock.h>
+#include <linux/wait.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/string.h>
@@ -67,7 +71,7 @@ struct dect_board {
 static const struct dect_board dect_boards[] = {
 	{
 		.compatible = "avm,fritzbox-4050",
-		.transport = "none",	/* LPASS PCM: not yet */
+		.transport = "ipq50xx-lpass",
 		.gpio_lookup = &fritzbox4050_gpio_lookup,
 	},
 };
@@ -577,6 +581,405 @@ static int lp_capture(unsigned int ms, int tx_slot, unsigned int delay_ms)
 	return ret;
 }
 
+/* ---- /dev/dect0 PCM transport (uAPI v2, as on the 7520) ---------------- */
+
+/*
+ * The same interface as opendectcell_pcm.c, so dect-stubd runs unchanged:
+ * PCM_CONFIG, PCM_STEP 1..6, read() of whole dect_pcm_block records, write()
+ * of whole transmit frames, poll(). Fixed geometry: 8 slots, 32 frames per
+ * block (one DMA half), delay 0. Steps 1-3 and 5 only count; step 4 brings
+ * LPASS up (lp_tdm_start(): clocks, master bit clock, interfaces, both DMA
+ * channels looping); step 6 starts a 1 ms hrtimer that services the DMA
+ * halves as the bench capture does, without the interrupt (SPI 27 has no
+ * DT node to map it from). Empty transmit frames use the template, which on
+ * this box defaults to 0xFFFF in the control slot 0 and 0x0000 elsewhere:
+ * with 0xFFFF in every slot the STUB stays silent (docs/models/
+ * 4050-DECT-analysis.md §2g).
+ */
+#define PCM_SLOTS	8
+#define PCM_FPB		CAP_FRAMES
+#define PCM_FRAME	(PCM_SLOTS * 2)
+#define PCM_BLK		(sizeof(struct dect_pcm_block) + CAP_PERIOD)
+#define PCM_RXQ		64		/* blocks: 256 ms */
+#define PCM_TXQ		4096		/* frames: 64 KiB, 0.5 s */
+
+static struct {
+	unsigned int step;
+	bool tx_on, timer_on;
+	struct dect_pcm_config cfg;
+	struct hrtimer timer;
+	spinlock_t lock;
+	wait_queue_head_t rwq, wwq;
+	unsigned int rx_next, tx_next;
+	u8 *rxq;
+	unsigned int rx_head, rx_tail;	/* free-running block counters */
+	u32 seq;
+	bool lost;
+	u8 *txq;
+	unsigned int tx_head, tx_tail;	/* free-running frame counters */
+	u8 tmpl[PCM_FRAME];
+	struct dect_pcm_stats st;
+} pcm;
+
+static void pcm_tmpl_default(void)
+{
+	memset(pcm.tmpl, 0, sizeof(pcm.tmpl));
+	pcm.tmpl[0] = 0xff;
+	pcm.tmpl[1] = 0xff;
+}
+
+static void pcm_rx_block(unsigned int half)
+{
+	struct dect_pcm_block *b;
+
+	if (pcm.rx_head - pcm.rx_tail >= PCM_RXQ) {
+		pcm.st.dropped++;
+		pcm.lost = true;
+		pcm.seq++;
+		return;
+	}
+	b = (struct dect_pcm_block *)(pcm.rxq + (pcm.rx_head % PCM_RXQ) * PCM_BLK);
+	b->magic = DECT_PCM_BLOCK_MAGIC;
+	b->seq = pcm.seq++;
+	b->flags = pcm.lost ? DECT_PCM_BF_DROPPED : 0;
+	b->len = CAP_PERIOD;
+	b->ts_ns = ktime_get_ns();
+	b->desc = half;
+	b->desc_ctrl = 0;
+	memcpy(b + 1, rx_va + half * CAP_PERIOD, CAP_PERIOD);
+	pcm.lost = false;
+	pcm.rx_head++;
+	pcm.st.blocks++;
+}
+
+static void pcm_tx_half(unsigned int half)
+{
+	u8 *d = (u8 *)tx_va + half * CAP_PERIOD;
+	unsigned int f;
+
+	for (f = 0; f < PCM_FPB; f++, d += PCM_FRAME) {
+		if (pcm.tx_on && pcm.tx_head != pcm.tx_tail) {
+			memcpy(d, pcm.txq + (pcm.tx_tail % PCM_TXQ) * PCM_FRAME,
+			       PCM_FRAME);
+			pcm.tx_tail++;
+			pcm.st.tx_frames++;
+		} else {
+			memcpy(d, pcm.tmpl, PCM_FRAME);
+		}
+	}
+	pcm.st.tx_blocks++;
+}
+
+static enum hrtimer_restart pcm_tick(struct hrtimer *t)
+{
+	unsigned int h, n = 0;
+	bool ok, tx = false;
+	unsigned long flags;
+
+	spin_lock_irqsave(&pcm.lock, flags);
+	pcm.st.irqs++;
+	h = lp_half(RDDMA1_CUR, tx_phys, &ok);
+	if (ok && h != pcm.tx_next) {
+		pcm_tx_half(pcm.tx_next);
+		pcm.tx_next ^= 1;
+		tx = true;
+	}
+	h = lp_half(WRDMA0_CUR, rx_phys, &ok);
+	if (ok && h != pcm.rx_next) {
+		pcm_rx_block(pcm.rx_next);
+		pcm.rx_next ^= 1;
+		n++;
+	}
+	if (!n)
+		pcm.st.empty++;
+	spin_unlock_irqrestore(&pcm.lock, flags);
+	if (n)
+		wake_up_interruptible(&pcm.rwq);
+	if (tx)
+		wake_up_interruptible(&pcm.wwq);
+	hrtimer_forward_now(t, ms_to_ktime(1));
+	return HRTIMER_RESTART;
+}
+
+static int pcm_config(struct dect_pcm_config *c)
+{
+	if (pcm.step)
+		return -EBUSY;
+	if ((c->slots && c->slots != PCM_SLOTS) ||
+	    (c->frames_per_block && c->frames_per_block != PCM_FPB) ||
+	    (c->n_desc && c->n_desc != 2) || c->rx_delay || c->tx_delay)
+		return -EINVAL;
+	c->slots = PCM_SLOTS;
+	c->rx_delay = 0;
+	c->tx_delay = 0;
+	c->frames_per_block = PCM_FPB;
+	c->n_desc = 2;
+	c->flags = (c->flags & DECT_PCM_CF_TX) | DECT_PCM_CF_RX_DELAY_SET |
+		   DECT_PCM_CF_TX_DELAY_SET;
+	pcm.cfg = *c;
+	return 0;
+}
+
+/* Undo everything; lp_lock held. */
+static void pcm_off(void)
+{
+	if (pcm.timer_on) {
+		hrtimer_cancel(&pcm.timer);
+		pcm.timer_on = false;
+	}
+	if (pcm.step >= DECT_PCM_STEP_TDM && lp_running) {
+		lp_tdm_stop();
+		lp_running = false;
+	}
+	vfree(pcm.rxq);
+	vfree(pcm.txq);
+	pcm.rxq = NULL;
+	pcm.txq = NULL;
+	pcm.step = 0;
+	pcm.tx_on = false;
+	wake_up_interruptible(&pcm.rwq);
+	wake_up_interruptible(&pcm.wwq);
+}
+
+static int pcm_step(unsigned int n)
+{
+	int ret;
+
+	if (n == DECT_PCM_STEP_OFF) {
+		pcm_off();
+		return 0;
+	}
+	if (n != pcm.step + 1 &&
+	    !(n == DECT_PCM_STEP_DMA && pcm.step == DECT_PCM_STEP_TDM))
+		return -EINVAL;
+	switch (n) {
+	case DECT_PCM_STEP_TDM:
+		if (lp_running)
+			return -EBUSY;	/* the debugfs bench has it */
+		ret = lp_tdm_start();
+		if (ret)
+			return ret;
+		lp_running = true;
+		break;
+	case DECT_PCM_STEP_DMA:
+		pcm.rxq = vmalloc(PCM_RXQ * PCM_BLK);
+		pcm.txq = vmalloc(PCM_TXQ * PCM_FRAME);
+		if (!pcm.rxq || !pcm.txq) {
+			vfree(pcm.rxq);
+			vfree(pcm.txq);
+			pcm.rxq = NULL;
+			pcm.txq = NULL;
+			return -ENOMEM;
+		}
+		memset(&pcm.st, 0, sizeof(pcm.st));
+		pcm.rx_head = pcm.rx_tail = pcm.tx_head = pcm.tx_tail = 0;
+		pcm.seq = 0;
+		pcm.lost = false;
+		pcm.tx_on = pcm.cfg.flags & DECT_PCM_CF_TX;
+		pcm.rx_next = lp_half(WRDMA0_CUR, rx_phys, &(bool){0});
+		pcm.tx_next = lp_half(RDDMA1_CUR, tx_phys, &(bool){0});
+		hrtimer_start(&pcm.timer, ms_to_ktime(1), HRTIMER_MODE_REL);
+		pcm.timer_on = true;
+		break;
+	default:
+		break;
+	}
+	pcm.step = n;
+	return 0;
+}
+
+static ssize_t dect_read(struct file *file, char __user *ubuf, size_t len,
+			 loff_t *ppos)
+{
+	size_t done = 0;
+	int ret;
+
+	if (len < PCM_BLK)
+		return -EINVAL;
+	mutex_lock(&lp_lock);
+	for (;;) {
+		unsigned long flags;
+		unsigned int avail;
+
+		if (pcm.step != DECT_PCM_STEP_DMA || !pcm.rxq) {
+			ret = -ENODATA;
+			break;
+		}
+		spin_lock_irqsave(&pcm.lock, flags);
+		avail = pcm.rx_head - pcm.rx_tail;
+		spin_unlock_irqrestore(&pcm.lock, flags);
+		while (avail && done + PCM_BLK <= len) {
+			if (copy_to_user(ubuf + done, pcm.rxq +
+					 (pcm.rx_tail % PCM_RXQ) * PCM_BLK, PCM_BLK)) {
+				mutex_unlock(&lp_lock);
+				return done ? done : -EFAULT;
+			}
+			spin_lock_irqsave(&pcm.lock, flags);
+			pcm.rx_tail++;
+			spin_unlock_irqrestore(&pcm.lock, flags);
+			done += PCM_BLK;
+			avail--;
+		}
+		if (done) {
+			ret = 0;
+			break;
+		}
+		if (file->f_flags & O_NONBLOCK) {
+			ret = -EAGAIN;
+			break;
+		}
+		mutex_unlock(&lp_lock);
+		ret = wait_event_interruptible(pcm.rwq,
+				pcm.rx_head != pcm.rx_tail ||
+				pcm.step != DECT_PCM_STEP_DMA);
+		if (ret)
+			return ret;
+		mutex_lock(&lp_lock);
+	}
+	mutex_unlock(&lp_lock);
+	return done ? done : ret;
+}
+
+static ssize_t dect_write(struct file *file, const char __user *ubuf,
+			  size_t len, loff_t *ppos)
+{
+	size_t done = 0;
+	int ret = 0;
+
+	if (!len || len % PCM_FRAME)
+		return -EINVAL;
+	mutex_lock(&lp_lock);
+	while (done < len) {
+		unsigned long flags;
+		unsigned int room;
+
+		if (pcm.step != DECT_PCM_STEP_DMA || !pcm.tx_on || !pcm.txq) {
+			ret = -ENODATA;
+			break;
+		}
+		spin_lock_irqsave(&pcm.lock, flags);
+		room = PCM_TXQ - (pcm.tx_head - pcm.tx_tail);
+		spin_unlock_irqrestore(&pcm.lock, flags);
+		while (room && done < len) {
+			if (copy_from_user(pcm.txq + (pcm.tx_head % PCM_TXQ) *
+					   PCM_FRAME, ubuf + done, PCM_FRAME)) {
+				ret = -EFAULT;
+				goto out;
+			}
+			spin_lock_irqsave(&pcm.lock, flags);
+			pcm.tx_head++;
+			spin_unlock_irqrestore(&pcm.lock, flags);
+			done += PCM_FRAME;
+			room--;
+		}
+		if (done == len)
+			break;
+		if (file->f_flags & O_NONBLOCK) {
+			ret = -EAGAIN;
+			break;
+		}
+		mutex_unlock(&lp_lock);
+		ret = wait_event_interruptible(pcm.wwq,
+				pcm.tx_head - pcm.tx_tail < PCM_TXQ ||
+				pcm.step != DECT_PCM_STEP_DMA);
+		if (ret)
+			return done ? done : ret;
+		mutex_lock(&lp_lock);
+	}
+out:
+	mutex_unlock(&lp_lock);
+	return done ? done : ret;
+}
+
+static __poll_t dect_poll(struct file *file, poll_table *wait)
+{
+	__poll_t m = 0;
+
+	poll_wait(file, &pcm.rwq, wait);
+	poll_wait(file, &pcm.wwq, wait);
+	if (pcm.step != DECT_PCM_STEP_DMA)
+		return EPOLLERR;
+	if (pcm.rx_head != pcm.rx_tail)
+		m |= EPOLLIN | EPOLLRDNORM;
+	if (pcm.tx_on && pcm.tx_head - pcm.tx_tail < PCM_TXQ)
+		m |= EPOLLOUT | EPOLLWRNORM;
+	return m;
+}
+
+static long pcm_ioctl(unsigned int cmd, unsigned long arg)
+{
+	void __user *u = (void __user *)arg;
+	struct dect_pcm_config c;
+	struct dect_pcm_regs r;
+	struct dect_pcm_tx_frame tf;
+	struct dect_pcm_stats st;
+	unsigned long flags;
+	unsigned int i;
+	__u32 v;
+	long ret = 0;
+
+	mutex_lock(&lp_lock);
+	switch (cmd) {
+	case DECT_IOC_PCM_CONFIG:
+		if (copy_from_user(&c, u, sizeof(c))) {
+			ret = -EFAULT;
+			break;
+		}
+		ret = pcm_config(&c);
+		if (!ret && copy_to_user(u, &c, sizeof(c)))
+			ret = -EFAULT;
+		break;
+	case DECT_IOC_PCM_STEP:
+		ret = copy_from_user(&v, u, sizeof(v)) ? -EFAULT : pcm_step(v);
+		break;
+	case DECT_IOC_PCM_REGS:
+		memset(&r, 0, sizeof(r));
+		r.step = pcm.step;
+		for (i = 0; i < ARRAY_SIZE(r.tlmm); i++)
+			r.tlmm[i] = readl(tlmm + 0x1000 * (23 + i));
+		if (copy_to_user(u, &r, sizeof(r)))
+			ret = -EFAULT;
+		break;
+	case DECT_IOC_PCM_STATS:
+		spin_lock_irqsave(&pcm.lock, flags);
+		st = pcm.st;
+		spin_unlock_irqrestore(&pcm.lock, flags);
+		st.step = pcm.step;
+		st.block_bytes = CAP_PERIOD;
+		if (lp_running)
+			st.int_status = R(0x0a3c9008);
+		if (copy_to_user(u, &st, sizeof(st)))
+			ret = -EFAULT;
+		break;
+	case DECT_IOC_PCM_TX_FRAME:
+		if (copy_from_user(&tf, u, sizeof(tf))) {
+			ret = -EFAULT;
+			break;
+		}
+		if (tf.len != PCM_FRAME) {
+			ret = -EINVAL;
+			break;
+		}
+		spin_lock_irqsave(&pcm.lock, flags);
+		memcpy(pcm.tmpl, tf.frame, PCM_FRAME);
+		spin_unlock_irqrestore(&pcm.lock, flags);
+		break;
+	default:
+		ret = -ENOTTY;
+	}
+	mutex_unlock(&lp_lock);
+	return ret;
+}
+
+static void pcm_init(void)
+{
+	spin_lock_init(&pcm.lock);
+	init_waitqueue_head(&pcm.rwq);
+	init_waitqueue_head(&pcm.wwq);
+	hrtimer_setup(&pcm.timer, pcm_tick, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	pcm_tmpl_default();
+}
+
 /* opendectcell/txq: write appends raw bytes, write of zero length clears. */
 static ssize_t lp_txq_write(struct file *f, const char __user *ubuf,
 			    size_t len, loff_t *ppos)
@@ -646,7 +1049,9 @@ static ssize_t lp_tdm_write(struct file *f, const char __user *ubuf,
 	if (copy_from_user(buf, ubuf, min(len, sizeof(buf) - 1)))
 		return -EFAULT;
 	mutex_lock(&lp_lock);
-	if (!strncmp(buf, "capture ", 8)) {
+	if (pcm.step && strncmp(buf, "fill ", 5)) {
+		ret = -EBUSY;	/* /dev/dect0 owns LPASS */
+	} else if (!strncmp(buf, "capture ", 8)) {
 		const char *o;
 		int slot = -1;
 		unsigned int delay = 0;
@@ -776,6 +1181,8 @@ static void lp_bench_exit(void)
 
 	debugfs_remove_recursive(lp_dir);
 	mutex_lock(&lp_lock);
+	if (pcm.step)
+		pcm_off();
 	if (lp_running)
 		lp_tdm_stop();
 	lp_running = false;
@@ -847,6 +1254,10 @@ static int dect_release(struct inode *inode, struct file *file)
 {
 	struct opendectcell *dw = file->private_data;
 
+	mutex_lock(&lp_lock);
+	if (pcm.step)
+		pcm_off();
+	mutex_unlock(&lp_lock);
 	mutex_lock(&dw->lock);
 	dect_close_locked(dw);
 	dw->opened = false;
@@ -864,8 +1275,8 @@ static long dect_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	switch (cmd) {
 	case DECT_IOC_INFO:
 		info.version = DECT_IOC_VERSION;
-		info.stage = DECT_STAGE_A;
-		info.features = DECT_FEATURE_RESET;
+		info.stage = DECT_STAGE_B;
+		info.features = DECT_FEATURE_RESET | DECT_FEATURE_PCM_RX;
 		strscpy(info.board, dw->board->compatible, sizeof(info.board));
 		strscpy(info.transport, dw->board->transport,
 			sizeof(info.transport));
@@ -893,6 +1304,7 @@ static long dect_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	case DECT_IOC_PCM_REGS:
 	case DECT_IOC_PCM_STATS:
 	case DECT_IOC_PCM_TX_FRAME:
+		return pcm_ioctl(cmd, arg);
 	case DECT_IOC_CAPTURE:
 		return -EOPNOTSUPP;
 	default:
@@ -904,6 +1316,9 @@ static const struct file_operations dect_fops = {
 	.owner = THIS_MODULE,
 	.open = dect_open,
 	.release = dect_release,
+	.read = dect_read,
+	.write = dect_write,
+	.poll = dect_poll,
 	.unlocked_ioctl = dect_ioctl,
 };
 
@@ -940,6 +1355,7 @@ static int __init dect_init(void)
 	dect.misc.mode = 0600;
 	dect.misc.fops = &dect_fops;
 
+	pcm_init();
 	gpiod_add_lookup_table(board->gpio_lookup);
 	ret = misc_register(&dect.misc);
 	if (ret) {
