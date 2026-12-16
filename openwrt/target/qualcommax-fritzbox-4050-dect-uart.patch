@@ -1,0 +1,42 @@
+diff --git a/target/linux/qualcommax/dts/ipq5018-fritzbox-4050.dts b/target/linux/qualcommax/dts/ipq5018-fritzbox-4050.dts
+index f288c76bba..2863a39b11 100644
+--- a/target/linux/qualcommax/dts/ipq5018-fritzbox-4050.dts
++++ b/target/linux/qualcommax/dts/ipq5018-fritzbox-4050.dts
+@@ -20,6 +20,8 @@
+ 		led-running = &led_power;
+ 		led-upgrade = &led_red;
+ 		serial0 = &blsp1_uart1;
++		/* openDECTcell: firmware-load UART of the DCX81 DECT chip */
++		serial1 = &blsp1_uart2;
+ 	};
+ 
+ 	chosen {
+@@ -132,6 +134,14 @@
+ 	status = "okay";
+ };
+ 
++&blsp1_uart2 {
++	/* openDECTcell: DCX81 firmware-load UART, TX GPIO 11, RX GPIO 12 */
++	pinctrl-0 = <&dect_uart_pins>;
++	pinctrl-names = "default";
++
++	status = "okay";
++};
++
+ &mdio0 {
+ 	status = "okay";
+ };
+@@ -278,6 +288,13 @@
+ 		};
+ 	};
+ 
++	dect_uart_pins: dect-uart-state {
++		pins = "gpio11", "gpio12";
++		function = "blsp1_uart0";
++		drive-strength = <8>;
++		bias-disable;
++	};
++
+ 	serial_0_pins: uart0-state {
+ 		pins = "gpio20", "gpio21";
+ 		function = "blsp0_uart0";
