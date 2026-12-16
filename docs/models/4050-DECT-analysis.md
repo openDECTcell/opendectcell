@@ -86,7 +86,7 @@ All *analysed* statically by the analysis side, nothing yet observed on hardware
 | Load UART | `serial@78b0000` (ttyMSM1), TX GPIO 11, RX GPIO 12; not used after loading | `[CR 4050/A-0003]` |
 | Load protocol | banner `HELLO DCX81`, then the 441 stage 2 at 460800; see `docs/stub-loader-protocol.md` §4 | `[CR 4050/A-0003]` |
 | Reset | GPIO 44, low = reset; hold 10 ms, settle 15 ms; no strap, no IRQ, no power or clock enable | `[CR 4050/A-0004]` |
-| Bus | LPASS PCM at 0x0A3C0000 (size 0x23014, GIC SPI 27); 8 kHz, 16-bit slots, short frame sync, 1-bit delay; the chip drives bit clock and frame sync | `[CR 4050/A-0005]` |
+| Bus | LPASS PCM at 0x0A3C0000 (size 0x23014, GIC SPI 27); 8 kHz, 16-bit slots, short frame sync; **the host (LPASS secondary/TX interface) is clock master**, the chip is slave (mode bit 0 = 0); 8 slots and delay 0 assumed, giving a 1.024 MHz bit clock | `[CR 4050/A-0005/0010]` |
 | Bus pins | bit clock 24, frame sync 25, data chip→SoC 26, TX clock 28, TX sync 29, data SoC→chip 30; MCLK pins 23/27 held low | `[CR 4050/A-0004]` |
 | Control channel | in a TDM control slot: 0xAA, sequence byte, 16-bit LE length (≤ 0xFB), body, 16-bit LE sum; mail header length/src/dst/primitive; same scheme as the 441 STUB | `[CR 4050/A-0006]` |
 | Mail set | 0xF600, 0xFFF2, 0x015B, 0x022C, 0x0153, 0x0169, 0x0157 exist with the same ids; extra ULE/HAN-FUN and over-the-air update primitives | `[CR 4050/A-0007]` |
@@ -134,8 +134,9 @@ OpenWrt commit. With that image the box has `ttyMSM1` at `78b0000`, GPIO 11/12 a
   tag 7 = 0x20.
 - After loading, nothing arrives on `ttyMSM1`, as the CR says. GPIO 24/25/26 (TDM CLK/FS/data) show
   **no edges** for 30 s, sampled as TLMM inputs at about 350 kS/s through the GPIO character device.
-  The vendor's loader expects the chip to drive FS/CLK at this point [CR 4050/A-0003]. Asked in
-  Q-4050-0010.
+  That is expected: on the 4050 the host is TDM master, and the vendor's loader skips its FS/CLK
+  check (mode bit 0 = 0, no FPGA file). The clock only starts when LPASS runs as master
+  [CR 4050/A-0010]. Register-level bring-up asked in Q-4050-0011.
 - After every test the chip was held in reset again (GPIO 44 low).
 
 ## 3. Questions sent to the clean room
@@ -154,6 +155,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | Q-4050-0008 | Factory data location and hand-over |
 | Q-4050-0009 | Speech path and codec |
 | Q-4050-0010 | What starts the TDM clock after loading |
+| Q-4050-0011 | LPASS PCM bring-up at register level |
 
 ## 4. What the port touches (per AGENTS.md §1b)
 
@@ -172,8 +174,8 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | Gate | Pass condition | Depends on |
 |---|---|---|
 | P0 | Clean-room answers Q-0001…0009 in (**passed** 2026-12-15) | analysis side |
-| P1 | Firmware uploads and the chip answers (start handshake completes) (**upload passed** 2026-12-16; TDM clock missing, Q-0010) | Q-0002/0003/0004 |
-| P2 | Mails visible on the host-chip bus | Q-0005/0006, new kernel transport |
+| P1 | Firmware uploads and the chip answers (start handshake completes) (**upload passed** 2026-12-16; chip answers only once LPASS drives the clock, see P2) | Q-0002/0003/0004 |
+| P2 | LPASS drives FS/CLK as master; then mails visible on the host-chip bus | Q-0005/0006/0010/0011, new kernel transport |
 | P3 | Mail set confirmed compatible, or the gap documented in an issue | Q-0007 |
 | P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) | P1-P3 |
 
