@@ -5603,6 +5603,65 @@ void dect_base_note_seen(struct dect_base *b, const struct dect_mm *mm, uint64_t
 		b->last_seen_ms[mm->adopted] = now;
 }
 
+void dect_base_suota_answer(struct dect_base *b, struct dect_link *l,
+			    const struct dect_link_ind *ind)
+{
+	static const uint8_t no_update[] = {
+		0x77u, 0x08u,	/* <<IWU-TO-IWU>>, length 8 */
+		0xc6u,		/* S/R = 1, PD 6: software upgrade over the air */
+		0x81u,		/* command 1: handset version available */
+		0xFFu, 0xFFu,	/* DelayMinutes = FFFFH: no delay. 0000H tells
+				 * the handset to start the download now. */
+		0x00u,		/* URL2 to follow = 0: no URL follows */
+		0x80u,		/* user interaction = 0: not needed */
+		0x01u, 0x00u	/* the software version is present and empty:
+				 * no update exists */
+	};
+	uint8_t msg[DECT_LAPC_MSG_MAX];
+	const uint8_t *c;
+	size_t n, ie_len = 0;
+	int asked = 0;
+
+	if (ind->nwk_len < 4 || ind->nwk[1] != DECT_CISS_FACILITY)
+		return;
+	/* The SUOTA command rides in a <<IWU-TO-IWU>> element after the two
+	 * header octets. */
+	c = dect_nwk_find_ie(ind->nwk + 2, ind->nwk_len - 2, 0x77u, &ie_len);
+	if (c && ie_len >= 2 && c[0] == 0xc6u) {
+		unsigned cmd = c[1] & 0x7fu;
+		/*
+		 * Answer only after the last URL indication; the handset
+		 * ignores an earlier answer. A split URL counts down in
+		 * 'URL to follow' (7.5.5.2.1). With no URL indication,
+		 * answer after the version indication.
+		 */
+		if ((cmd == 2u && ie_len >= 3 && (c[2] & 0x7fu) == 0u) ||
+		    (cmd == 0u && ie_len >= 5 && (c[4] & 0x7fu) == 0u))
+			asked = 1;
+	}
+	if (!asked)
+		return;
+	n = dect_nwk_build_hdr(msg, sizeof(msg), DECT_PD_CISS,
+			       DECT_TI_RESPONDER, DECT_TIME_FACILITY_TI,
+			       DECT_CISS_FACILITY);
+	if (!n)
+		return;
+	if (l->mm.port_id_len) {
+		n = dect_nwk_put_ie(msg, sizeof(msg), n,
+				    DECT_IE_PORTABLE_IDENTITY,
+				    l->mm.port_id, l->mm.port_id_len);
+		if (!n)
+			return;
+	}
+	if (n + sizeof(no_update) > sizeof(msg))
+		return;
+	memcpy(msg + n, no_update, sizeof(no_update));
+	n += sizeof(no_update);
+	if (dect_link_send_ciss(l, msg, n) == 0)
+		dect_base_log(b, "suota: the handset asked for a firmware "
+			      "update -- answered: no update available");
+}
+
 static void main_mail(struct dect_base *b, const struct dect_mail *m,
 		      uint64_t now)
 {
@@ -5694,6 +5753,8 @@ static void main_mail(struct dect_base *b, const struct dect_mail *m,
 			      : "ignored (7.4.2.2)");
 	}
 
+	/* A SUOTA check-in can ride in this FACILITY (TS 102 527-4, 7.6.2.2). */
+	dect_base_suota_answer(b, &ml->link, &ind);
 	dect_base_main_page_response(b, &ind, now);
 
 	/*
@@ -5768,6 +5829,8 @@ static void side_mail(struct dect_base *b, unsigned k,
 			      "not subscribed to (handle %u, release reason "
 			      "0x0a)", sl->handle);
 	}
+	/* A SUOTA check-in on this link gets the same answer. */
+	dect_base_suota_answer(b, &sl->link, &ind);
 	/*
 	 * Ringing has started and a locating handset took the main link
 	 * first, so the target's page response lands here (12d, 2026-10-25:

@@ -1466,6 +1466,14 @@ int dect_base_side_promote(struct dect_base *b, unsigned k,
 			   const struct dect_link_ind *ind, uint64_t now);
 
 /*
+ * Answer a SUOTA version report (TS 102 527-4, 7.6.2.2) that rides in a
+ * FACILITY's <<IWU-TO-IWU>> element: an empty version means "no update".
+ * A handset that is never answered re-registers forever.
+ */
+void dect_base_suota_answer(struct dect_base *b, struct dect_link *l,
+			    const struct dect_link_ind *ind);
+
+/*
  * The chip's mails about connections (S6a). 0x0209 {link}: the chip has
  * switched the link to ciphered -- the cipher-on indication, absent from
  * every unciphered call [CR A-0128] -- which ends <MM_cipher.1>.

@@ -260,6 +260,69 @@ static void test_an_unproved_handset_is_not_seen(void)
 	CHECK_EQ(b.last_seen_ms[1], 2000u);
 }
 
+/*
+ * The SUOTA answer: the two messages of a bench trace. One answer, with
+ * the exact bytes. A URL split over fragments counts down in 'URL to
+ * follow' and gets no answer before its last part arrives.
+ */
+static void test_suota_answer_once_with_exact_bytes(void)
+{
+	static const uint8_t version[] = {
+		0x64, 0x62, 0x05, 0x07, 0x80, 0xa8, 0x03, 0x78, 0x78, 0x78, 0x78,
+		0x77, 0x20, 0xc6, 0x80, 0x00, 0x02, 0x01, 0x01, 0x80,
+		0x01, 0x0a, '1', '1', '6', '.', '0', '7', '6', '.', '0', '2',
+		0x02, 0x0b, '2', '7', '6', '4', '.', 'R', '1', '0', '1', '.', '3'
+	};
+	static const uint8_t url_last[] = {
+		0x64, 0x62, 0x05, 0x07, 0x80, 0xa8, 0x03, 0x78, 0x78, 0x78, 0x78,
+		0x77, 0x2f, 0xc6, 0x82, 0x00, 0x2b,
+		'h', 't', 't', 'p', ':', '/', '/', 's', 'u', 'o', 't', 'a',
+		'.', 'g', 'i', 'g', 'a', 's', 'e', 't', '.', 'n', 'e', 't',
+		'/', 's', 'h', 'a', 'r', 'k', '_', 'h', 's', '/', 's', 'u',
+		'o', 't', 'a', '.', 'p', 'h', 'p'
+	};
+	/* the answer: FACILITY, the identity echoed, option 1 "no update" */
+	static const uint8_t want[] = {
+		0xe4, 0x62, 0x05, 0x07, 0x80, 0xa8, 0x03, 0x78, 0x78, 0x78, 0x78,
+		0x77, 0x08, 0xc6, 0x81, 0xff, 0xff, 0x00, 0x80, 0x01, 0x00
+	};
+	struct dect_base b;
+	struct dect_link_ind ind;
+	struct dect_mm_cfg cfg;
+	struct dect_link *l;
+	uint8_t url_more[sizeof(url_last)];
+
+	dect_base_init(&b);
+	b.ops = &ops;
+	memset(&cfg, 0, sizeof(cfg));
+	dect_link_init(&b.main_link.link, 1, &cfg);
+	l = &b.main_link.link;
+	memcpy(l->mm.port_id, "\x80\xa8\x03\x78\x78\x78\x78", 7);
+	l->mm.port_id_len = 7;
+	l->ciss_n = 0;
+
+	memset(&ind, 0, sizeof(ind));
+	ind.nwk_len = sizeof(version);
+	memcpy(ind.nwk, version, sizeof(version));
+	dect_base_suota_answer(&b, l, &ind);
+	CHECK_EQ(l->ciss_n, 0u);		/* not yet: the URL message is next */
+
+	memcpy(url_more, url_last, sizeof(url_more));
+	url_more[15] = 0x01;			/* 'URL to follow' = 1: more parts */
+	ind.nwk_len = sizeof(url_more);
+	memcpy(ind.nwk, url_more, sizeof(url_more));
+	dect_base_suota_answer(&b, l, &ind);
+	CHECK_EQ(l->ciss_n, 0u);		/* not the last part: no answer */
+
+	ind.nwk_len = sizeof(url_last);
+	memcpy(ind.nwk, url_last, sizeof(url_last));
+	dect_base_suota_answer(&b, l, &ind);
+	CHECK_EQ(l->ciss_n, 1u);		/* one answer, never a second */
+	CHECK_EQ(l->ciss_len[0], sizeof(want));
+	CHECK(memcmp(l->ciss[0], want, sizeof(want)) == 0);
+	logged[0] = '\0';		/* the later tests expect an empty log */
+}
+
 int main(void)
 {
 	struct dect_base b;
@@ -268,6 +331,7 @@ int main(void)
 	test_an_unproved_handset_is_not_seen();
 	test_verbose_logs_a_side_link();
 	test_progress_in_band_follows_the_profile();
+	test_suota_answer_once_with_exact_bytes();
 	dect_base_init(&b);
 	b.n_hs = 3;
 	b.hs[0].slot = 1;
