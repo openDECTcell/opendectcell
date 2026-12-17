@@ -218,15 +218,16 @@ static void test_read_system_settings(void)
 {
 	static const uint8_t start[] = { 0xC3, 0x00, 0x07, 0x00 };
 	static const uint8_t read[] = { 0xC3, 0x06, 0x81, 0x81, 0x01, 0x00,
-					0x01, 0x02, 0x03, 0x09, 0x0A, 0x0D };
+					0x01, 0x02, 0x03, 0x09, 0x0A, 0x0C, 0x0D };
 	static const uint8_t data[] = {
 		0xC3, 0x14, 0x81,
-		0x81, 0xA8,				/* 7+4+4+15+3+7 octets */
+		0x81, 0xAC,				/* 7+4+4+15+3+4+7 octets */
 		  0x01, 0x85, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF,	/* editable */
 		  0x02, 0x82, 0x80, 0x30,
 		  0x03, 0x82, 0x80, 0x31,
 		  0x09, 0x8D, 0x80, 'o', 'p', 'e', 'n', 'D', 'E', 'C', 'T', 'c', 'e', 'l', 'l',
 		  0x0A, 0x81, 0x80,
+		  0x0C, 0x82, 0x80, 0x00,		/* 'Emission mode': emits */
 		  0x0D, 0x85, 0x81, 0xFF, 0xFF, 0xFF, 0xFF,
 	};
 	static const uint8_t edit[] = { 0xC3, 0x08, 0x81, 0x81, 0x02 };
@@ -394,6 +395,26 @@ static void test_read_error_cases(void)
 	CHECK_EQ(out.count, 1u);
 	CHECK_EQ(out.msg[0][1], DECT_LIA_NACK);
 	CHECK_EQ(out.msg[0][3], DECT_LIA_NACK_NO_ENTRY);
+}
+
+/* Query supported entry fields on the System Settings List: the reply
+ * lists every field we serve, 'Emission mode' (0CH) included. */
+static void test_query_supported_fields_system(void)
+{
+	static const uint8_t s7[] = { 0xC3, 0x00, 0x07, 0x00 };
+	static const uint8_t q[] = { 0xC3, 0x04, 0x81 };
+	/* table 47: the editable 'Current PIN code' (01H) first, then the
+	 * six read-only fields in list order */
+	static const uint8_t want[] = { 0xC3, 0x05, 0x81, 0x01, 0x01, 0x06,
+					0x02, 0x03, 0x09, 0x0A, 0x0C, 0x0D };
+	struct dect_iwu iwu;
+
+	base_with_two_handsets(&iwu);
+	handle(&iwu, s7, sizeof(s7));
+	handle(&iwu, q, sizeof(q));
+	CHECK_EQ(out.count, 1u);
+	CHECK_EQ(out.len[0], sizeof(want));
+	CHECK_EQ(memcmp(out.msg[0], want, sizeof(want)), 0);
 }
 
 /* Query supported entry fields: none editable, three known (table 47). */
@@ -842,6 +863,7 @@ int main(void)
 	test_read_line_settings();
 	test_line_settings_mode_and_forwarding();
 	test_read_system_settings();
+	test_query_supported_fields_system();
 	test_attached_handsets_bitmap_spans_two_octets();
 	test_line_pool();
 	test_two_sessions_and_end_session();

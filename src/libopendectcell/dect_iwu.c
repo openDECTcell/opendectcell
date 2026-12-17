@@ -30,9 +30,10 @@ static const uint8_t fields_internal[] = { 0x01, 0x02, 0x03 };	/* 7.4.10.5.8 */
 /* 7.4.11.4; table 9 makes 08H and 0BH-0DH mandatory for the FP too */
 static const uint8_t fields_line[] = { 0x01, 0x02, 0x03, 0x08,
 				       0x0B, 0x0C, 0x0D };
-/* 7.4.11.3: the fields table 9 makes mandatory for the FP */
+/* 7.4.11.3: the fields table 9 makes mandatory for the FP, plus the
+ * optional 'Emission mode' (0CH) that handsets read. */
 static const uint8_t fields_system[] = { 0x01, 0x02, 0x03, 0x09, 0x0A,
-					 0x0D };
+					 0x0C, 0x0D };
 /*
  * 7.4.10.5.7: Name, First name, three 'Contact number' instances (the
  * repeat is how a field's instance count is told, 7.4.10.4.2.2) and
@@ -673,6 +674,18 @@ static void put_entry_field(const struct dect_iwu *iwu, struct buf *b,
 			/* 7.4.11.3.10: may be empty when there is no EEPROM */
 			put_field(b, field, 0x00, NULL, 0);
 			break;
+		case 0x0C: {
+			/*
+			 * 7.4.11.3.12 'Emission mode': bit 1 makes the
+			 * base stop all transmissions. This base always
+			 * transmits, so the value is 0. Not editable:
+			 * this list is read only.
+			 */
+			static const uint8_t emit = 0x00;
+
+			put_field(b, field, 0x00, &emit, 1);
+			break;
+		}
 		case 0x0D:
 			/* 7.4.11.3.13: PIN protected always; hidden like 01H */
 			put_field(b, field, 0x01, hidden_pin, sizeof(hidden_pin));
