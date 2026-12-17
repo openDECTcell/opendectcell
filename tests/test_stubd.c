@@ -685,6 +685,43 @@ static void test_probe_window(void)
 #define TRACE_DIR	"tests/stubd-traces"
 
 /* sockgroup=NAME: the bridge sockets belong to that group, 0660; no such group: root-only, 0600. */
+/* -W: raw words held in every frame sent, bus order, each frame. */
+static void test_pins(void)
+{
+	static struct stubd s;
+	uint8_t raw[2 * 15 * 2 + 3];
+	unsigned int f, w;
+
+	memset(&s, 0, sizeof(s));
+	s.slots = 15;
+	CHECK_EQ(pins_parse(&s, "14=0"), 0);
+	CHECK_EQ(pins_parse(&s, "3=0x1234"), 0);
+	CHECK(pins_parse(&s, "14") != 0);
+	CHECK(pins_parse(&s, "64=1") != 0);
+	CHECK(pins_parse(&s, "1=0x10000") != 0);
+	CHECK(pins_parse(&s, "1=2x") != 0);
+	CHECK_EQ(s.n_pins, 2);
+	memset(raw, 0xff, sizeof(raw));
+	pins_apply(&s, raw, sizeof(raw));
+	for (f = 0; f < 2; f++)
+		for (w = 0; w < 15; w++) {
+			const uint8_t *p = raw + f * 30u + 2u * w;
+			unsigned int v = (unsigned int)p[0] << 8 | p[1];
+
+			CHECK_EQ(v, w == 14 ? 0u : w == 3 ? 0x1234u : 0xffffu);
+		}
+	/* the bytes past whole frames are left */
+	CHECK_EQ(raw[60], 0xff);
+	CHECK_EQ(raw[62], 0xff);
+	/* a word past the frame is skipped */
+	s.slots = 8;
+	memset(raw, 0xff, sizeof(raw));
+	pins_apply(&s, raw, 16);
+	CHECK_EQ(raw[6], 0x12);
+	CHECK_EQ(raw[7], 0x34);
+	CHECK_EQ(raw[16], 0xff);
+}
+
 static void test_sock_perms(void)
 {
 	static struct stubd s;
@@ -737,6 +774,7 @@ int main(int argc, char **argv)
 	test_g_needs_a_pin();
 	test_sock_perms();
 	test_probe_window();
+	test_pins();
 	for (i = 1; i < argc; i++, ran++)
 		run_trace(argv[i]);
 	if (argc < 2) {

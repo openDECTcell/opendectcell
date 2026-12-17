@@ -57,6 +57,7 @@ All `test_*.c` files include [check.h](check.h) and are listed in `TESTS` in the
 | `test_cell.c` | `dect_cell.c`: cell to controller frames |
 | `test_base.c` | `dect_base.c`: the handset table and the `struct dect_base` API |
 | `test_ssc_align.c` | `src/stubd/ssc_align.c`: the 7412's SSC lane alignment |
+| `test_fpgainit.c` | `src/stubd/fpgainit.c`: the 7490 FPGA's initialisation against the table of `docs/models/7490-DECT-analysis.md` §5b |
 | `test_trace.c` | Golden traces of the library stack (`tests/traces/`), below |
 | `test_stubd.c` | Golden traces of the whole daemon (`tests/stubd-traces/`), below |
 | `test_stubd_cell.c` | The daemon as a cell (`dect-stubd -K`): media on the socket pair, driven by code, no trace files |

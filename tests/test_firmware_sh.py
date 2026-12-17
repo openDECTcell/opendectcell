@@ -23,6 +23,8 @@ TOOL = os.path.join(ROOT, 'tools', 'dect-fw-extract.py')
 FIRST = b':10000000FIRSTSTAGEFAKE0000000000000000\n'
 SECOND = b':10000000SECONDSTAGEFAKE000000000000000\n'
 OTHER = b':10000000SOMETHINGELSEFAKE00000000000000\n'
+POTS = b'FAKE-FPGA-BITSTREAM-POTS'
+ISDN = b'FAKE-FPGA-BITSTREAM-ISDN'
 failed = 0
 
 
@@ -51,7 +53,7 @@ def table(text):
 class Box:
     """A scratch box: board profile, firmware folder, upload folder, uci."""
 
-    def __init__(self, tmp, pins=True, allow=False, script=SCRIPT):
+    def __init__(self, tmp, pins=True, allow=False, script=SCRIPT, fpga=False, uci_fpga=None):
         self.tmp = tmp
         self.script = script
         self.boards = os.path.join(tmp, 'boards')
@@ -66,11 +68,16 @@ class Box:
             if pins:
                 f.write('fw_firstlevel_sha256=%s\n' % sha(FIRST))
                 f.write('fw_secondlevel_sha256=%s\n' % sha(SECOND))
+            if fpga:	# the 7490's keys
+                f.write('fpga=pots\nfpga_pots=pots.bit\nfpga_isdn=isdn.bit\n')
+                f.write('fpga_pots_sha256=%s\nfpga_isdn_sha256=%s\n' % (sha(POTS), sha(ISDN)))
         with open(os.path.join(tmp, 'bin', 'uci'), 'w') as f:
             f.write('#!/bin/sh\ncase "$3" in\n'
                     '*fw_allow_unverified) echo %d ;;\n'
                     '*firmware_dir) echo "%s" ;;\n'
-                    '*) exit 1 ;;\nesac\n' % (1 if allow else 0, self.fw))
+                    '%s'
+                    '*) exit 1 ;;\nesac\n' % (1 if allow else 0, self.fw,
+                                               '*.fpga) echo %s ;;\n' % uci_fpga if uci_fpga else ''))
         os.chmod(os.path.join(tmp, 'bin', 'uci'), 0o755)
 
     def run(self, *args):
@@ -219,6 +226,48 @@ def main():
                       'known build under another name refused: %r' % j)
                 check(not os.path.exists(os.path.join(b4.fw, 'first.hex')),
                       'wrong name: nothing installed')
+
+        # no FPGA in the profile: two rows, and no fpga role
+        rc, j = b.run('status')
+        check([f['role'] for f in j['files']] == ['first', 'second'], 'no fpga row without an FPGA')
+        rc, j = b.run('install', 'fpga', b.upload(POTS, 'opendectcell-fw-upload.fpga'))
+        check(rc == 1 and 'no FPGA bitstream' in j['error'], 'fpga role refused without an FPGA: %r' % j)
+
+        # the 7490: a third row for the bitstream the box is set to load
+        bf = Box(os.path.join(tmp, 'f'), fpga=True)
+        rc, j = bf.run('status')
+        check([f['role'] for f in j['files']] == ['first', 'second', 'fpga'], 'fpga row: %r' % j)
+        st = bf.state('fpga')
+        check(st['name'] == 'pots.bit' and st['expected'] == sha(POTS) and st['state'] == 'missing',
+              'fpga row names the pots bitstream: %r' % st)
+        p = bf.upload(POTS, 'opendectcell-fw-upload.fpga')
+        rc, j = bf.run('install', 'fpga', p)
+        check(rc == 0 and j['file']['state'] == 'ok', 'bitstream installed: %r' % j)
+        dest = os.path.join(bf.fw, 'pots.bit')
+        check(os.path.exists(dest) and stat.S_IMODE(os.stat(dest).st_mode) == 0o600
+              and not os.path.exists(p), 'bitstream in place, 0600, upload consumed')
+        rc, j = bf.run('install', 'fpga', bf.upload(OTHER, 'opendectcell-fw-upload.fpga'))
+        check(rc == 1 and 'expected SHA-256 ' + sha(POTS) in j['error'], 'wrong bitstream refused: %r' % j)
+        check(open(dest, 'rb').read() == POTS, 'old bitstream kept')
+        rc, j = bf.run('delete', 'fpga')
+        check(rc == 0 and not os.path.exists(dest), 'bitstream deleted')
+
+        # uci fpga picks the line type; off: no row, as the init loads none
+        bi = Box(os.path.join(tmp, 'g'), fpga=True, uci_fpga='isdn')
+        check(bi.state('fpga')['name'] == 'isdn.bit', 'uci fpga isdn names the isdn bitstream')
+        bo = Box(os.path.join(tmp, 'h'), fpga=True, uci_fpga='off')
+        rc, j = bo.run('status')
+        check([f['role'] for f in j['files']] == ['first', 'second'], 'fpga off: no fpga row')
+
+        # the other line type's (known) bitstream: the error says which one the box wants
+        isdn_known = [h for h, n in ours.items() if n.startswith('fpga_isdn')][0]
+        sc = os.path.join(tmp, 'fw-bit.sh')
+        with open(sc, 'w') as f:
+            f.write(text.replace(isdn_known, sha(ISDN)))
+        bk = Box(os.path.join(tmp, 'k'), fpga=True, script=sc)
+        rc, j = bk.run('install', 'fpga', bk.upload(ISDN, 'opendectcell-fw-upload.fpga'))
+        check(rc == 1 and 'fpga_isdn' in j['error'] and 'pots.bit' in j['error']
+              and 'option fpga' in j['error'], 'other line type named: %r' % j)
 
         # fw_allow_unverified lets the other build in, as the init does
         b3 = Box(os.path.join(tmp, 'c'), allow=True)

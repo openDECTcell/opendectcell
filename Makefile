@@ -15,8 +15,8 @@ FW7520  := work/7520/rootfs/lib/firmware
 export OPENDECTCELL_STUB_HEX ?= $(FW7520)/dectfw_secondlevel_441.hex
 export OPENDECTCELL_FL_HEX   ?= $(FW7520)/dectfw_firstlevel_441_slow.hex
 
-TESTS := $(BUILD)/test_fwimage $(BUILD)/test_mail $(BUILD)/test_session $(BUILD)/test_audio $(BUILD)/test_cs $(BUILD)/test_lc $(BUILD)/test_lapc $(BUILD)/test_nwk $(BUILD)/test_dsaa $(BUILD)/test_mm $(BUILD)/test_cc $(BUILD)/test_iwu $(BUILD)/test_g722 $(BUILD)/test_clip $(BUILD)/test_callinfo $(BUILD)/test_time $(BUILD)/test_link $(BUILD)/test_diag $(BUILD)/test_profile $(BUILD)/test_ctl $(BUILD)/test_ssc_align $(BUILD)/test_cell $(BUILD)/test_trace $(BUILD)/test_contacts $(BUILD)/test_calls $(BUILD)/test_stubd $(BUILD)/test_stubd_cell $(BUILD)/test_base $(BUILD)/test_peers
-FWLOAD_SRC := src/fwload/dect-fwload.c src/fwload/loader.c src/fwload/fwimage.c
+TESTS := $(BUILD)/test_fwimage $(BUILD)/test_fpgabit $(BUILD)/test_mail $(BUILD)/test_session $(BUILD)/test_audio $(BUILD)/test_cs $(BUILD)/test_lc $(BUILD)/test_lapc $(BUILD)/test_nwk $(BUILD)/test_dsaa $(BUILD)/test_mm $(BUILD)/test_cc $(BUILD)/test_iwu $(BUILD)/test_g722 $(BUILD)/test_clip $(BUILD)/test_callinfo $(BUILD)/test_time $(BUILD)/test_link $(BUILD)/test_diag $(BUILD)/test_profile $(BUILD)/test_ctl $(BUILD)/test_ssc_align $(BUILD)/test_regchan $(BUILD)/test_fpgainit $(BUILD)/test_cell $(BUILD)/test_trace $(BUILD)/test_contacts $(BUILD)/test_calls $(BUILD)/test_stubd $(BUILD)/test_stubd_cell $(BUILD)/test_base $(BUILD)/test_peers
+FWLOAD_SRC := src/fwload/dect-fwload.c src/fwload/loader.c src/fwload/fwimage.c src/fwload/fpgabit.c
 
 # Cross build for the 7520 with the OpenWrt SDK (the release of tools/release/OPENWRT_VERSION, ipq40xx/generic).
 SDK     ?= $(firstword $(wildcard $(HOME)/opt/openwrt-sdk-$(shell cat tools/release/OPENWRT_VERSION)-ipq40xx-*))
@@ -28,8 +28,8 @@ XCC     := $(TCBIN)/arm-openwrt-linux-gcc
 # The daemon's own files (src/stubd/README.md); the tests compile them into one unit (tests/stubd_unit.h).
 STUBD_C := src/stubd/dect-stubd.c src/stubd/stubd_link.c src/stubd/stubd_audio.c src/stubd/stubd_host.c src/stubd/stubd_calls.c \
 	src/stubd/stubd_handsets.c src/stubd/stubd_ctl.c src/stubd/stubd_cell.c src/stubd/stubd_opts.c
-STUBD_H := src/stubd/stubd_internal.h src/stubd/ssc_align.h
-STUBD_SRC := $(STUBD_C) src/stubd/ssc_align.c src/libopendectcell/dect_mail.c src/libopendectcell/dect_session.c \
+STUBD_H := src/stubd/stubd_internal.h src/stubd/ssc_align.h src/stubd/regchan.h src/stubd/fpgainit.h
+STUBD_SRC := $(STUBD_C) src/stubd/ssc_align.c src/stubd/regchan.c src/stubd/fpgainit.c src/libopendectcell/dect_mail.c src/libopendectcell/dect_session.c \
 	src/libopendectcell/dect_cs.c src/libopendectcell/dect_lc.c src/libopendectcell/dect_lapc.c \
 	src/libopendectcell/dect_nwk.c src/libopendectcell/dect_dsaa.c src/libopendectcell/dect_mm.c src/libopendectcell/dect_cc.c src/libopendectcell/dect_iwu.c src/libopendectcell/dect_contacts.c src/libopendectcell/dect_calls.c \
 	src/libopendectcell/dect_clip.c src/libopendectcell/dect_callinfo.c src/libopendectcell/dect_audio.c \
@@ -41,7 +41,7 @@ STUBD_INC := -Ikernel/include/uapi -Isrc/libopendectcell
 .PHONY: all check check-cell cross clean baresip-mod dect-cell
 all: $(TESTS) $(BUILD)/dect-fwload $(BUILD)/dect-pcmcap $(BUILD)/dect-stubd $(BUILD)/dect-maildump
 
-$(BUILD)/dect-fwload: $(FWLOAD_SRC) src/fwload/loader.h src/fwload/fwimage.h
+$(BUILD)/dect-fwload: $(FWLOAD_SRC) src/fwload/loader.h src/fwload/fwimage.h src/fwload/fpgabit.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(DEFS) $(LDFLAGS) -o $@ $(FWLOAD_SRC)
 
@@ -79,6 +79,10 @@ cross: $(FWLOAD_SRC)
 $(BUILD)/test_fwimage: tests/test_fwimage.c src/fwload/fwimage.c src/fwload/fwimage.h tests/check.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -o $@ tests/test_fwimage.c src/fwload/fwimage.c
+
+$(BUILD)/test_fpgabit: tests/test_fpgabit.c src/fwload/fpgabit.c src/fwload/fpgabit.h tests/check.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(SAN) -o $@ tests/test_fpgabit.c src/fwload/fpgabit.c
 
 $(BUILD)/test_mail: tests/test_mail.c src/libopendectcell/dect_mail.c src/libopendectcell/dect_mail.h tests/check.h
 	@mkdir -p $(BUILD)
@@ -158,6 +162,14 @@ $(BUILD)/test_clip: tests/test_clip.c src/libopendectcell/dect_clip.c src/libope
 $(BUILD)/test_time: tests/test_time.c src/libopendectcell/dect_time.c src/libopendectcell/dect_nwk.c src/libopendectcell/dect_time.h tests/check.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -o $@ tests/test_time.c src/libopendectcell/dect_time.c src/libopendectcell/dect_nwk.c
+
+$(BUILD)/test_regchan: tests/test_regchan.c src/stubd/regchan.c src/stubd/regchan.h tests/check.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(SAN) -o $@ tests/test_regchan.c src/stubd/regchan.c
+
+$(BUILD)/test_fpgainit: tests/test_fpgainit.c src/stubd/fpgainit.c src/stubd/fpgainit.h tests/check.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(SAN) -o $@ tests/test_fpgainit.c src/stubd/fpgainit.c
 
 $(BUILD)/test_ssc_align: tests/test_ssc_align.c src/stubd/ssc_align.c src/stubd/ssc_align.h tests/check.h
 	@mkdir -p $(BUILD)

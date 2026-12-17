@@ -87,10 +87,10 @@ lantiq/*)
 			exit 1
 		fi
 	done
-	# the 7362 SL's meta package, where both of its transports build
+	# the 7362 SL's and 7490's meta packages, where both of their transports build
 	case " $dropped " in
 	*" lantiq-tdm-pcm "*|*" lantiq-usif-uart "*) ;;
-	*) packages="$packages opendectcell-fritz7362sl" ;;
+	*) packages="$packages opendectcell-fritz7362sl opendectcell-fritz7490" ;;
 	esac
 	;;
 esac
@@ -106,14 +106,15 @@ case $target in
 lantiq/*)
 	# A dropped transport goes from the feed and from openDECTcell's DEPENDS,
 	# or the package would require one that does not exist; the 7362 SL's
-	# meta package goes with either of its two
+	# and 7490's meta packages go with either of their two
 	for t in $dropped; do
 		rm -rf "$stage/openwrt/kernel/$t"
 		sed -i "s/+TARGET_lantiq_xrx200:kmod-$t//" \
 			"$stage/openwrt/net/opendectcell/Makefile"
 		case $t in
 		lantiq-tdm-pcm|lantiq-usif-uart)
-			sed -i '/call BuildPackage,opendectcell-fritz7362sl/d' \
+			sed -i -e '/call BuildPackage,opendectcell-fritz7362sl/d' \
+				-e '/call BuildPackage,opendectcell-fritz7490/d' \
 				"$stage/openwrt/net/opendectcell/Makefile" ;;
 		esac
 	done

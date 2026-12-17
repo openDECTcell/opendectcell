@@ -72,14 +72,14 @@ not make that check.
 
 ## 4. The separate kernel-module repositories
 
-The 7412 and 7362 SL transports live in their own repositories and are fetched at build time by three packages in
+The 7412, 7362 SL and 7490 transports live in their own repositories and are fetched at build time by three packages in
 `openwrt/kernel/`:
 
 | Package | Source (git) | Pinned commit | Mirror hash | `PKG_LICENSE` |
 |---|---|---|---|---|
 | `lantiq-ssc-pcm` | `https://github.com/openDECTcell/kmod-lantiq-ssc-pcm.git` | `829a378daae951f02cf492cad7cddf3dedfd4957` (2026-10-29) | `9458deb7...7591759` | GPL-2.0-only |
-| `lantiq-tdm-pcm` | `https://github.com/openDECTcell/kmod-lantiq-tdm-pcm.git` | `4b3a55ed8a33f6679c65084ef551d0b93c1e8741` (2026-11-01) | `e35e62e0...dc1a11` | GPL-2.0-only |
-| `lantiq-usif-uart` | `https://github.com/openDECTcell/kmod-lantiq-usif-uart.git` | `1789c38ff01ca958bb2c05a6df46eb44241b7736` (2026-11-01) | `9858849c...72669` | GPL-2.0-or-later GPL-2.0-only |
+| `lantiq-tdm-pcm` | `https://github.com/openDECTcell/kmod-lantiq-tdm-pcm.git` | `887591adcc999b5f6935b93301291b4610ba17ee` (2026-12-16) | `ff09de1f...8ae9649` | GPL-2.0-only |
+| `lantiq-usif-uart` | `https://github.com/openDECTcell/kmod-lantiq-usif-uart.git` | `9637c07b1535bd0030d594cd94f179a9edaafd96` (2026-12-16) | `ab711b25...0f6b110` | GPL-2.0-or-later GPL-2.0-only |
 
 The full hashes are in each `Makefile` (`PKG_MIRROR_HASH`). None of the three sets `PKG_LICENSE_FILES`. The provenance
 review of those repositories (where their code came from, and under which licences) is a separate task and is the

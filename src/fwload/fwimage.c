@@ -409,6 +409,39 @@ const uint8_t *fwi_tlv_find(const uint8_t *area, size_t size, uint8_t tag,
 	return NULL;
 }
 
+/* A factory block's TLVs fill exactly n bytes and hold the RFPI. */
+static int factory_tlvs_ok(const uint8_t *t, size_t n)
+{
+	size_t i = 0;
+	int rfpi = 0;
+
+	while (i < n) {
+		if (n - i < 2 || t[i] == 0 || t[i + 1] > n - i - 2)
+			return 0;
+		if (t[i] == FWI_TAG_RFPI && t[i + 1] == FWI_RFPI_LEN)
+			rfpi = 1;
+		i += 2 + t[i + 1];
+	}
+	return rfpi;
+}
+
+size_t fwi_factory_find(const uint8_t *buf, size_t len, size_t *off)
+{
+	size_t found = 0;
+
+	for (size_t i = 0; len >= 4 && i <= len - 4; i++) {
+		size_t n = (size_t)buf[i + 2] << 8 | buf[i + 3];
+
+		if (buf[i] != 0x02 || buf[i + 1] != 0x01 || n == 0 ||
+		    n > FWI_FACTORY_MAX || n > len - i - 4 ||
+		    !factory_tlvs_ok(buf + i + 4, n))
+			continue;
+		if (!found++)
+			*off = i;
+	}
+	return found;
+}
+
 int fwi_rfpi_from_maca(const char *maca, uint8_t rfpi[FWI_RFPI_LEN])
 {
 	static const int pos[] = { 10, 12, 13, 15, 16 };

@@ -56,10 +56,14 @@
 				"/tmp/run/opendectcell-ui/opendectcell-fw-upload.first": [ "write" ],
 				"/var/run/opendectcell-ui/opendectcell-fw-upload.second": [ "write" ],
 				"/tmp/run/opendectcell-ui/opendectcell-fw-upload.second": [ "write" ],
+				"/var/run/opendectcell-ui/opendectcell-fw-upload.fpga": [ "write" ],
+				"/tmp/run/opendectcell-ui/opendectcell-fw-upload.fpga": [ "write" ],
 				"/usr/share/opendectcell/firmware.sh install first /var/run/opendectcell-ui/opendectcell-fw-upload.first": [ "exec" ],
 				"/usr/share/opendectcell/firmware.sh install second /var/run/opendectcell-ui/opendectcell-fw-upload.second": [ "exec" ],
+				"/usr/share/opendectcell/firmware.sh install fpga /var/run/opendectcell-ui/opendectcell-fw-upload.fpga": [ "exec" ],
 				"/usr/share/opendectcell/firmware.sh delete first": [ "exec" ],
-				"/usr/share/opendectcell/firmware.sh delete second": [ "exec" ]
+				"/usr/share/opendectcell/firmware.sh delete second": [ "exec" ],
+				"/usr/share/opendectcell/firmware.sh delete fpga": [ "exec" ]
 			},
 			"cgi-io": [ "upload" ],
 			"uci": [ "opendectcell" ]

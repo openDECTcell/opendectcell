@@ -494,7 +494,8 @@ function leaveDialog() {
 
 /*
  * Chip firmware (docs/firmware-sourcing.md): the two files the DECT chip
- * boots from, which the user extracts on a PC with tools/dect-fw-extract.py.
+ * boots from, and on the 7490 the FPGA bitstream of its PCM path, which the
+ * user extracts on a PC with tools/dect-fw-extract.py.
  * firmware.sh on the box says what is there and what the board needs, and
  * checks an upload (SHA-256 against the board's pin) before it replaces
  * anything. The file goes up to /tmp by LuCI's own upload (cgi-upload),
@@ -590,7 +591,8 @@ function fwNode(fw) {
 		wrongname: _('known build, kept under another build\'s name (see Advanced)'),
 		missing: _('missing')
 	};
-	var ROLES = { first: _('First stage'), second: _('Second stage') };
+	var ROLES = { first: _('First stage'), second: _('Second stage'), fpga: _('FPGA bitstream') };
+	var fpga = (fw && fw.files || []).filter(function(f) { return f.role == 'fpga'; })[0];
 	var rows;
 
 	if (!fw)
@@ -616,6 +618,7 @@ function fwNode(fw) {
 	});
 	return E('div', {}, [
 		E('p', {}, _('The DECT chip boots from two firmware files of the FRITZ!OS version this box came with. opendectcell cannot ship them: extract them on your PC with tools/dect-fw-extract.py (needs Python 3; its messages say which image to use) and upload the two .hex files here. They are kept in %s and survive a firmware upgrade of the box.').format(fw.dir)),
+		fpga ? E('p', {}, _('This box also needs the bitstream of the FPGA in its speech path, %s: the extractor saves it next to the two .hex files. Without it the base does not start.').format(fpga.name)) : '',
 		E('table', { 'class': 'table cbi-section-table' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
 				E('th', { 'class': 'th' }, _('File')),

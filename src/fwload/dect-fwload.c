@@ -9,6 +9,7 @@
 #define _DEFAULT_SOURCE 1
 
 #include "../../kernel/include/uapi/opendectcell.h"
+#include "fpgabit.h"
 #include "fwimage.h"
 #include "loader.h"
 #include "../libopendectcell/opendectcell_version.h"
@@ -306,14 +307,100 @@ static int read_factory(const char *path, off_t offset, uint8_t *buf, size_t *le
 	return 0;
 }
 
+/*
+ * --factory-offset auto: read the whole partition and take the one factory
+ * block in it (fwi_factory_find). None or more than one is an error: the
+ * offset must then be given.
+ */
+#define FACTORY_SCAN_MAX (4u << 20)
+
+static int find_factory(const char *path, off_t *offset)
+{
+	uint8_t *buf = malloc(FACTORY_SCAN_MAX);
+	size_t len = 0, at = 0, n;
+	ssize_t r;
+	int fd;
+
+	if (!buf)
+		return -ENOMEM;
+	fd = open(path, O_RDONLY);
+	if (fd < 0) {
+		free(buf);
+		return -errno;
+	}
+	while (len < FACTORY_SCAN_MAX &&
+	       (r = read(fd, buf + len, FACTORY_SCAN_MAX - len)) > 0)
+		len += (size_t)r;
+	close(fd);
+	n = fwi_factory_find(buf, len, &at);
+	free(buf);
+	if (n == 0) {
+		fprintf(stderr, "no factory DECT block in %s (%zu bytes searched): "
+			"give the partition and offset (UCI factory_mtd, factory_offset)\n",
+			path, len);
+		return -ENOENT;
+	}
+	if (n > 1) {
+		fprintf(stderr, "%zu candidate factory DECT blocks in %s: "
+			"give the offset (UCI factory_offset)\n", n, path);
+		return -ENOENT;
+	}
+	fprintf(stderr, "factory block found in %s at 0x%zx\n", path, at);
+	*offset = (off_t)at;
+	return 0;
+}
+
 static void usage(void)
 {
 	fprintf(stderr,
 		"usage: dect-fwload --uart DEV {--dect-dev /dev/dect0 | --dect-fd N} "
-		"--first FILE.hex --second FILE.hex [--factory-mtd DEV --factory-offset N]\n"
+		"--first FILE.hex --second FILE.hex [--factory-mtd DEV --factory-offset N|auto]\n"
 		"                   [--mode 0x105] [--listen SECONDS] [--no-strap]\n"
-		"                   [--rfpi HEX10] [-v]\n"
+		"                   [--rfpi HEX10] [--fpga FILE.bit [--fpga-delay MS]] [-v]\n"
 		"       dect-fwload --probe DEV [BAUD]\n");
+}
+
+/*
+ * Boards with an FPGA in the PCM path (the 7490): after the upload, wait
+ * like the stock loader (2 s) and have the module configure the FPGA from
+ * the .bit file's data [CR 7490/A-0003 §2.2]. The module owns the pins
+ * and the clock; this only hands over the data.
+ */
+static int load_fpga(struct dev *d, const char *path, unsigned delay_ms)
+{
+	struct fpgabit_info bit;
+	struct dect_ioc_fpga req;
+	size_t len;
+	char *raw = slurp(path, &len);
+	int r;
+
+	if (!raw) {
+		fprintf(stderr, "fpga: cannot read %s\n", path);
+		return 1;
+	}
+	if (fpgabit_parse((const uint8_t *)raw, len, &bit) ||
+	    bit.data_len > DECT_FPGA_MAX_BYTES) {
+		fprintf(stderr, "fpga: %s is not a usable Xilinx .bit file\n", path);
+		free(raw);
+		return 1;
+	}
+	fprintf(stderr, "fpga: %s: part %s, %s %s, %zu bytes of data%s\n", path,
+		bit.part, bit.date, bit.time, bit.data_len,
+		bit.trailing ? " (trailing bytes ignored)" : "");
+	dev_sleep(d, delay_ms);
+	memset(&req, 0, sizeof(req));
+	req.data_ptr = (uint64_t)(uintptr_t)bit.data;
+	req.len = (uint32_t)bit.data_len;
+	r = ioctl(d->dect_fd, DECT_IOC_FPGA, &req);
+	if (r)
+		fprintf(stderr, "fpga: load FAILED: %s%s\n", strerror(errno),
+			errno == EOPNOTSUPP || errno == ENOTTY ?
+				" (this board has no FPGA in the PCM path)" : "");
+	else
+		fprintf(stderr, "fpga: load OK (DONE %u, passes %u)\n", req.done,
+			req.attempts);
+	free(raw);
+	return r ? 1 : 0;
 }
 
 /* Diagnostic: open the port, set it up and report poll events for a while. */
@@ -356,9 +443,11 @@ int main(int argc, char **argv)
 
 	const char *uart = NULL, *first_path = NULL, *second_path = NULL;
 	unsigned mode = 0, listen_s = 5;
-	const char *factory_mtd = NULL, *dect_dev = NULL;
+	const char *factory_mtd = NULL, *dect_dev = NULL, *fpga_path = NULL;
+	unsigned fpga_delay_ms = 2000;
 	int dect_fd_arg = -1;	/* inherited, e.g. from dect-pcmcap -e */
 	off_t factory_off = 0;
+	int factory_auto = 0;
 	int no_strap = 0, have_rfpi = 0;
 	uint8_t rfpi[5];
 	uint8_t factory[FWI_FACTORY_MAX];
@@ -380,10 +469,18 @@ int main(int argc, char **argv)
 			mode = (unsigned)strtoul(argv[++i], NULL, 0);
 		else if (!strcmp(argv[i], "--factory-mtd") && i + 1 < argc)
 			factory_mtd = argv[++i];
-		else if (!strcmp(argv[i], "--factory-offset") && i + 1 < argc)
-			factory_off = (off_t)strtoul(argv[++i], NULL, 0);
+		else if (!strcmp(argv[i], "--factory-offset") && i + 1 < argc) {
+			if (!strcmp(argv[++i], "auto"))
+				factory_auto = 1;
+			else
+				factory_off = (off_t)strtoul(argv[i], NULL, 0);
+		}
 		else if (!strcmp(argv[i], "--listen") && i + 1 < argc)
 			listen_s = (unsigned)strtoul(argv[++i], NULL, 0);
+		else if (!strcmp(argv[i], "--fpga") && i + 1 < argc)
+			fpga_path = argv[++i];
+		else if (!strcmp(argv[i], "--fpga-delay") && i + 1 < argc)
+			fpga_delay_ms = (unsigned)strtoul(argv[++i], NULL, 0);
 		else if (!strcmp(argv[i], "--no-strap"))
 			no_strap = 1;
 		else if (!strcmp(argv[i], "--rfpi") && i + 1 < argc) {
@@ -427,6 +524,8 @@ int main(int argc, char **argv)
 		fprintf(stderr, "firmware files are not valid Intel HEX\n");
 		return 1;
 	}
+	if (factory_mtd && factory_auto && find_factory(factory_mtd, &factory_off))
+		return 1;
 	if (factory_mtd && read_factory(factory_mtd, factory_off, factory, &factory_len)) {
 		fprintf(stderr, "cannot read the factory DECT block from %s\n", factory_mtd);
 		return 1;
@@ -511,6 +610,11 @@ int main(int argc, char **argv)
 		dev_reset(&d, 0);
 		dev_strap(&d, 0);
 		return 1;
+	}
+	if (fpga_path && load_fpga(&d, fpga_path, fpga_delay_ms)) {
+		/* the STUB runs, but its PCM bus has no clock: say so, and fail */
+		listen(&d, listen_s);
+		return 3;
 	}
 	listen(&d, listen_s);
 	return 0;

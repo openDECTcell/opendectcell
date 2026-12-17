@@ -87,6 +87,16 @@ const uint8_t *fwi_tlv_find(const uint8_t *area, size_t size, uint8_t tag,
 			    uint8_t *len);
 
 /*
+ * Search a flash partition's contents for the factory DECT block: the
+ * 4-byte header (0x02, 0x01, length BE, 1..FWI_FACTORY_MAX) followed by a
+ * TLV list that fills that length exactly (no tag 0) and holds tag 1 with
+ * FWI_RFPI_LEN bytes. For boxes where the block's offset differs per unit
+ * (the 7490, docs/models/7490-DECT-analysis.md §6). Return the number of
+ * such blocks; *off gets the first one's header offset when there is one.
+ */
+size_t fwi_factory_find(const uint8_t *buf, size_t len, size_t *off);
+
+/*
  * RFPI from MAC text "xx:xx:xx:xx:xx:xx" (doc §4, step 5).
  * Return 0 or -EINVAL.
  */

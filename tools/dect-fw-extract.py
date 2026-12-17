@@ -7,9 +7,10 @@ from the image for their own box, on their own PC:
 
     python3 dect-fw-extract.py FRITZ.Box_7520-07.56.image
 
-It finds the dectfw_*.hex files, checks them against the builds opendectcell
-knows (SHA-256), writes them to ./opendectcell-firmware/ and prints how to put
-them on the box. Python 3 standard library only, so it runs unchanged on
+It finds the dectfw_*.hex files (and, for the 7490, the FPGA bitstreams
+bitfile_*.bit), checks them against the builds opendectcell knows (SHA-256),
+writes them to ./opendectcell-firmware/ and prints how to put them on the
+box. Python 3 standard library only, so it runs unchanged on
 Linux, macOS and Windows. See docs/firmware-sourcing.md.
 
 Accepted input: a FRITZ!OS .image file (a tar archive), a bare SquashFS
@@ -48,6 +49,21 @@ KNOWN = {
     '8aae3b5e3450fd2c9999e003068e786096c11d8ef53f7d47c25cebd057a797d3':
         ('7362 SL', '07.18', 'second stage',
          'dectfw_secondlevel_441-07.18-7362sl.hex'),
+    # [CR 7490/A-0001 section 3]; the first stage is not the 7412's
+    'ba060e73d2674c95cc29c5a514e1d0260387acf56e9bc5b233a465ce70aff5fd':
+        ('7490', '07.63', 'first stage',
+         'dectfw_firstlevel_441-07.63-7490.hex'),
+    'f16a1583c254f80d3e27be1026b937efbd7852a57435e6babdfcae1833ecf4e2':
+        ('7490', '07.63', 'second stage',
+         'dectfw_secondlevel_441-07.63-7490.hex'),
+    # the 7490's FPGA sits in the PCM path; two bitstreams, by line type
+    # [CR 7490/A-0003 section 4]
+    '173638dd7f8283ccd04dbc276407b4ded3618248e2f7e4f37477b9316b7403e1':
+        ('7490', '07.63', 'FPGA, analog line',
+         'fpga_pots-07.63-7490.bit'),
+    'e17d79e4819b898c912a30bf9c09e102aa66aeacadfe082684153cdd171b90ef':
+        ('7490', '07.63', 'FPGA, ISDN line',
+         'fpga_isdn-07.63-7490.bit'),
 }
 
 SQFS_MAGICS = (b'hsqs', b'sqsh')     # little- and big-endian SquashFS 4
@@ -56,7 +72,8 @@ SCAN_LIMIT = 4 * 1024 * 1024         # look this far into a file for one
 
 def is_firmware(name):
     base = os.path.basename(name)
-    return base.startswith('dectfw_') and base.endswith('.hex')
+    return ((base.startswith('dectfw_') and base.endswith('.hex')) or
+            (base.startswith('bitfile') and base.endswith('.bit')))
 
 
 def is_production_test(name):
@@ -78,20 +95,52 @@ def squashfs_offsets(data):
             pos = data.find(magic, pos + 4, limit)
 
 
-def from_squashfs(data):
-    """(path, bytes) of every dectfw_*.hex in any SquashFS inside data."""
-    found = []
+NEST_LIMIT = 2                       # SquashFS inside SquashFS, this deep
+
+
+def open_squashfs(data):
+    """Sqfs readers worth trying for a superblock at data[0]: a big-endian
+    one also with little-endian metadata block headers, as AVM writes them
+    (7362 SL, 7490)."""
+    yield Sqfs(data)
+    if data[:4] == b'sqsh':
+        fs = Sqfs(data)
+        fs.he = '<'
+        yield fs
+
+
+def from_squashfs(data, depth=0):
+    """(path, bytes) of every dectfw_*.hex in any SquashFS inside data. A
+    filesystem without one is searched for a SquashFS stored in a file of
+    its own (the 7490's 07.63 filesystem.image holds the root filesystem as
+    one file, [CR 7490/A-0001 section 1])."""
     for off in squashfs_offsets(data):
-        try:
-            fs = Sqfs(data[off:])
-            for path, ino in fs.walk():
-                if ino.get('type') in (2, 9) and is_firmware(path):
-                    found.append((path, fs.read(ino)))
-        except Exception:      # not a filesystem after all, or one we
-            continue           # cannot read: try the next candidate
-        if found:
-            break
-    return found
+        for fs in open_squashfs(data[off:]):
+            found, nested = [], []
+            try:
+                for path, ino in fs.walk():
+                    if ino.get('type') not in (2, 9):
+                        continue
+                    if is_firmware(path):
+                        found.append((path, fs.read(ino)))
+                    elif depth < NEST_LIMIT and ino['size'] >= 96:
+                        nested.append(ino)
+            except Exception:  # not a filesystem after all, or one we
+                continue       # cannot read: try the next candidate
+            if found:
+                return found
+            for ino in nested:
+                try:
+                    inner = fs.read(ino)
+                except Exception:
+                    continue
+                if inner[:4] not in SQFS_MAGICS:
+                    continue
+                found = from_squashfs(inner, depth + 1)
+                if found:
+                    return found
+            break              # read fine, holds no firmware: next offset
+    return []
 
 
 def from_avm_nand(data):
@@ -205,6 +254,9 @@ def main(argv=None):
     print('Saved to %s/. Put them on the box:\n' % args.out)
     print('  scp -O %s/*.hex %s:/etc/opendectcell/firmware/'
           % (args.out, args.box))
+    if any(n.endswith('.bit') for n in os.listdir(args.out)):
+        print('  scp -O %s/*.bit %s:/etc/opendectcell/firmware/'
+              % (args.out, args.box))
     if second:
         print("  ssh %s \"uci set opendectcell.main.second='%s'; uci commit "
               "opendectcell\"" % (args.box, second))

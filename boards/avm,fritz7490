@@ -1,0 +1,138 @@
+# openDECTcell board profile: AVM FRITZ!Box 7490 (Lantiq VR9, VR9 TDM).
+# Installed as /usr/share/opendectcell/boards/avm,fritz7490, and under
+# avm,fritz7490-micron: OpenWrt's image for boxes with Micron NAND, same board
+# (both device trees include vr9_avm_fritz7490.dtsi).
+# Read by /etc/init.d/opendectcell; UCI options in /etc/config/opendectcell override.
+# Keys: see docs/hardware-abstraction.md section 4.
+#
+# The 7362 SL's path: firmware upload over the VR9 USIF (kmod-lantiq-usif-uart),
+# PCM over the VR9 TDM block (kmod-lantiq-tdm-pcm), the same pins
+# [CR 7490/A-0001 §4, §5, §7] (docs/models/7490-DECT-analysis.md).
+# Run on one 7490 (Micron NAND): bench gates G1-G7 passed 2026-12-14; as the
+# service a handset registered and a SIP call had audio both ways 2026-12-15
+# (docs/status.md).
+
+name="FRITZ!Box 7490"
+transport=lantiq-tdm
+
+fw_family=441
+# FRITZ!OS 07.63's own build [CR 7490/A-0001 §3]. The first stage differs
+# from the 7412's and the 7362 SL's (620 bytes, not 612), so it gets a name
+# of its own; neither file name carries _slow or _fast.
+fw_firstlevel=dectfw_firstlevel_441-07.63-7490.hex
+fw_secondlevel=dectfw_secondlevel_441-07.63-7490.hex
+fw_firstlevel_sha256=ba060e73d2674c95cc29c5a514e1d0260387acf56e9bc5b233a465ce70aff5fd
+fw_secondlevel_sha256=f16a1583c254f80d3e27be1026b937efbd7852a57435e6babdfcae1833ecf4e2
+
+# Stock mode word 0x100 (analysed, FRITZ!OS 07.63): TLV tag 7 gets 0x00,
+# bit 8 is the first-level boot flag [CR 7490/A-0001 §8]. What the STUB
+# makes of mode byte 0x00 (words per frame, control and voice slots) is
+# open; gate G2 measures it.
+dect_mode=0x100
+
+# The PCM bus: the VR9 TDM transport, as on the 7362 SL, with the board's
+# FPGA between the TDM pins and the DECT chip [CR 7490/A-0003 §1]: 15 words
+# of 16 bits per frame, words 0-2 the FPGA's register channel, word 9
+# (DECT 1) the STUB's control channel both ways [CR 7490/A-0007 §2]
+# (observed 2026-12-14, gate G2d: contact answered in word 9).
+pcm_kmod=lantiq_tdm_pcm
+pcm_dev=/dev/tdm-pcm0
+pcm_slots=15
+
+# The control slot is fixed: probing would send the contact into every
+# word, the FPGA's register words included. Bus word 9 both ways is, in
+# dect-stubd's numbering on this transport (lane offset 0), transmit 9 and
+# receive 10 (the receive path runs one word late), as the 7362 SL's word 0
+# was tx 0 / rx 1 (docs/journals/bench-7362sl-g2.md).
+pcm_ctrl_tx=9
+pcm_ctrl_rx=10
+
+# The FPGA's idle words as FRITZ!OS sends them once it has initialised the
+# FPGA [CR WASP/A-0002 §2.1] (docs/models/7490-DECT-analysis.md §5b), held
+# in every frame: 0xFFFF in words 0-2 (the register channel: no command,
+# and no filler of the daemon's there) and 8, 0x0000 in word 3, 0x0350 in
+# 4-7, 0x5555 in 13, and word 14, the control word, at 0x0042, where the
+# initialisation below leaves it. Words 9-12 (DECT 1-4) are the daemon's;
+# while it does not write, the driver's idle frame has 9 at 0xFFFF and
+# 10-12 at 0xFEFE, the vendor's (pcm_idle). Until 2026-12-16 words 3-7,
+# 13 and 14 were held at 0x0000, under which the WASP (WLAN) failed.
+pcm_pins="0=0xffff 1=0xffff 2=0xffff 3=0 4=0x0350 5=0x0350 6=0x0350 7=0x0350 8=0xffff 13=0x5555 14=0x0042"
+pcm_idle="10=0xfefe 11=0xfefe 12=0xfefe"
+
+# The FPGA's initialisation, FRITZ!OS's register writes over words 0-2
+# right after the bus starts (dect-stubd -F, docs/models/7490-DECT-
+# analysis.md §5b): without it the configured FPGA takes the WASP down;
+# booted again it runs at best with 2.4 GHz, never with 5 GHz (observed
+# 2026-12-16). The init script sends it as soon as the FPGA is configured,
+# before it returns; the WASP's service (https://github.com/OKDaG/avm-wasp)
+# starts after this one (START=96).
+pcm_fpga_init=avm-tdm-fpga
+
+# The VR9 TDM block can start its channels a frame apart, and a late read
+# puts them apart again; no status register shows it (observed 2026-12-14,
+# docs/models/7490-DECT-analysis.md §5a). align_start=1 starts them aligned
+# and starts them over after a gap; the content check catches the rest:
+# the FPGA's register channel (words 0-2) reads register 0x28 back as
+# 0xCBA9ED00 with the POTS bitstream (observed). The ISDN bitstream's value
+# is not measured: a check that never reads the value back restarts the
+# transport once and then turns itself off.
+# keep_running=1: the bus keeps running, with the idle frame above, when the
+# daemon stops or restarts; the FPGA, once initialised, must not see it
+# stop (the WASP fails, observed 2026-12-16). A chip and FPGA booted afresh
+# get the module loaded afresh, so the sequence goes out again.
+pcm_kmod_args="align_start=1 keep_running=1"
+pcm_regcheck=0x28=0xcba9ed00
+
+# Same SoC and console as the 7362 SL, whose TDM transport loses frames to
+# console lines [CR 7362SL/A-0007]: assumed to hold here.
+quiet_console=1
+
+# The DECT UART is the VR9 USIF on GPIO11/12, not the console
+# [CR 7490/A-0001 §5]: kmod-lantiq-usif-uart's /dev/ttyUSIF0.
+uart=/dev/ttyUSIF0
+uart_kmod=lantiq_usif_uart
+uart_is_console=0
+
+# The boot strap is the chip's TX line (GPIO 11, the USIF's RX pin), held
+# low through the reset release; the stock loader does so at 9600 Bd
+# [CR 7490/A-0001 §6]. The openDECTcell module drives it and hands the pin
+# back to the USIF.
+strap=1
+
+# The chip's reset line (GPIO30, low holds the chip in reset) [CR 7490/A-0001 §4].
+reset_chip=gpio-xway
+reset_line=30
+
+# The stock GPIO table has no DECT LED [CR 7490/A-0001 §4]. The init script
+# falls back to green:fon, which on the 7490 is the "Festnetz" LED (GPIO36,
+# OpenWrt device tree): assumed acceptable as the DECT indicator.
+led_path=/sys/class/leds/green:fon/brightness
+
+# Factory DECT config block: an urlader config entry of type 1, at an offset
+# the urlader hands the kernel, different per box [CR 7490/A-0001 §9]. On one
+# box (2026-12-14) it was in the urlader (mtd2) at 0x980, header 02 01 00 11 as
+# on the 7362 SL; one box is not enough for a fixed offset. So dect-fwload
+# searches the urlader for the one block with that header and a TLV list that
+# fills it and holds the RFPI (factory_offset=auto); none or several: the
+# upload fails and asks for the offset. UCI factory_mtd/factory_offset win.
+# Without the block the chip runs with the STUB's placeholder identity and
+# defaults: on 2026-12-15 the service without it saw no handset access in
+# three registration windows; with the block the handset registered.
+factory_cfg=
+factory_mtd=/dev/mtd2
+factory_offset=auto
+rfpi_fallback=maca
+
+# The FPGA in the PCM path: without it the bus has no clock (observed
+# 2026-12-14; [CR 7490/A-0003 §1]). dect-fwload loads it after the upload,
+# 2 s later, as the stock loader does [CR 7490/A-0003 §2.2]. Two bitstreams,
+# by the line type the FPGA serves; for DECT either is assumed to do, the
+# analog one is the default. UCI option fpga (pots, isdn, off) overrides.
+fpga=pots
+fpga_pots=fpga_pots-07.63-7490.bit
+fpga_pots_sha256=173638dd7f8283ccd04dbc276407b4ded3618248e2f7e4f37477b9316b7403e1
+fpga_isdn=fpga_isdn-07.63-7490.bit
+fpga_isdn_sha256=e17d79e4819b898c912a30bf9c09e102aa66aeacadfe082684153cdd171b90ef
+
+# Three on the 7520 and 7412; not measured for this build or mode.
+max_calls=3

@@ -53,7 +53,17 @@ dect_load_profile
 
 # The daemon's PCM device and frame size, where the profile names them;
 # otherwise the openDECTcell module's /dev/dect0 and its default frame.
-PCM_ARGS="${pcm_dev:+-d $pcm_dev}${pcm_slots:+ -c $pcm_slots}"
+PCM_ARGS="${pcm_dev:+-d $pcm_dev}${pcm_slots:+ -c $pcm_slots}${pcm_regcheck:+ -A $pcm_regcheck}"
+# A fixed control slot (no probing) and raw words held at a value, where
+# the profile names them (the 7490: the FPGA's register words must not see
+# a probe).
+PCM_ARGS="$PCM_ARGS${pcm_ctrl_tx:+ -T $pcm_ctrl_tx}${pcm_ctrl_rx:+ -R $pcm_ctrl_rx}"
+for _p in ${pcm_pins:-}; do PCM_ARGS="$PCM_ARGS -W $_p"; done
+# Words of the idle frame only, what the bus carries while the daemon is not
+# writing, and the FPGA's initialisation, where the profile names them (the
+# 7490: pcm_idle, pcm_fpga_init).
+for _p in ${pcm_idle:-}; do PCM_ARGS="$PCM_ARGS -I $_p"; done
+PCM_ARGS="$PCM_ARGS${pcm_fpga_init:+ -F $pcm_fpga_init}"
 
 # A random registration PIN of pin_length digits: 8 (the most GAP allows),
 # 6 or 4. The package's uci-defaults script makes one at install; this is
@@ -75,6 +85,10 @@ KNOWN_FW="
 72f8e27a0d01c301a05a8b373a71887af882a6cebcb1a30bd4a435580e1045f2
 4fabee65d07a3214f9083de81ae54089f01bbfccb4cdbb672f37487a09cdfaa6
 8aae3b5e3450fd2c9999e003068e786096c11d8ef53f7d47c25cebd057a797d3
+ba060e73d2674c95cc29c5a514e1d0260387acf56e9bc5b233a465ce70aff5fd
+f16a1583c254f80d3e27be1026b937efbd7852a57435e6babdfcae1833ecf4e2
+173638dd7f8283ccd04dbc276407b4ded3618248e2f7e4f37477b9316b7403e1
+e17d79e4819b898c912a30bf9c09e102aa66aeacadfe082684153cdd171b90ef
 "
 
 fw_known() {
@@ -213,21 +227,49 @@ rfpi_test() {
 
 load_chip() {
 	local dir first second tty mtd off mode strapv unverified f extra rt
+	local fpgav fpgaf
 	uci_get dir firmware_dir /etc/opendectcell/firmware 'A-Za-z0-9/._-'
 	uci_get first first "$fw_firstlevel" 'A-Za-z0-9._-'
 	uci_get second second "$fw_secondlevel" 'A-Za-z0-9._-'
 	uci_get tty uart "$uart" 'A-Za-z0-9/'
 	uci_get mtd factory_mtd "$factory_mtd" 'A-Za-z0-9/'
-	uci_get off factory_offset "$factory_offset" '0-9A-Fa-fx'
+	# 'auto' (the 7490's profile): dect-fwload searches the partition
+	config_get off main factory_offset "$factory_offset"
+	[ "$off" = auto ] || uci_ok factory_offset "$off" '0-9A-Fa-fx' ||
+		off=$factory_offset
 	uci_get mode mode "$dect_mode" '0-9A-Fa-fx'
 	config_get strapv main strap "$strap"
+	# Boards with an FPGA in the PCM path (the 7490, profile key fpga):
+	# which bitstream dect-fwload loads after the upload. UCI 'fpga'
+	# (pots, isdn, off) overrides; off leaves the bus without a clock.
+	uci_get fpgav fpga "${fpga:-}" 'a-z'
+	case "$fpgav" in
+	pots) fpgaf=${fpga_pots:-} ;;
+	isdn) fpgaf=${fpga_isdn:-} ;;
+	''|off) fpgaf= ;;
+	*)
+		log "option fpga '$fpgav' is not pots, isdn or off; not starting"
+		return 1
+		;;
+	esac
+	case "$fpgav" in ''|off) ;; *)
+		[ -n "$fpgaf" ] || {
+			log "this board has no FPGA bitstream for fpga '$fpgav'; not starting"
+			return 1
+		}
+		;;
+	esac
 
 	[ -r "$dir/$first" ] && [ -r "$dir/$second" ] || {
 		log "chip firmware missing in $dir ($first, $second); not starting"
 		return 1
 	}
+	[ -z "$fpgaf" ] || [ -r "$dir/$fpgaf" ] || {
+		log "FPGA bitstream missing in $dir ($fpgaf); not starting"
+		return 1
+	}
 	config_get_bool unverified main fw_allow_unverified 0
-	for f in "$dir/$first" "$dir/$second"; do
+	for f in "$dir/$first" "$dir/$second" ${fpgaf:+"$dir/$fpgaf"}; do
 		fw_known "$f" && continue
 		if [ "$unverified" = 1 ]; then
 			log "WARNING: $f is not a firmware build opendectcell knows; running it anyway (fw_allow_unverified)"
@@ -263,11 +305,26 @@ load_chip() {
 		log "the DECT chip's UART '${tty:-none}' does not exist on this box; not starting (docs/hardware-abstraction.md)"
 		return 1
 	}
+	# A bus kept running for an FPGA (pcm_fpga_init, the 7490: the module's
+	# keep_running) must not carry on into an FPGA configured afresh: chip
+	# and FPGA booted again (below) get the transport loaded again too, so
+	# the bus starts anew and the FPGA's initialisation goes out again.
+	if [ -n "${pcm_fpga_init:-}" ] && [ -n "${pcm_kmod:-}" ] &&
+		[ -n "$fpgaf" ] && [ ! -s /var/run/opendectcell/stub.second ] &&
+		grep -q "^$pcm_kmod " /proc/modules; then
+		rmmod "$pcm_kmod" || {
+			log "rmmod $pcm_kmod failed, so the bus cannot start anew for the FPGA; not starting"
+			return 1
+		}
+	fi
 	# A bus carried by another transport module (pcm_kmod, the 7412's SSC,
 	# the 7362 SL's TDM) needs it loaded first: it holds the PCM clock
 	# enable, which must be high before the chip leaves reset.
 	if [ -n "${pcm_kmod:-}" ]; then
-		grep -q "^$pcm_kmod " /proc/modules || insmod "$pcm_kmod" || {
+		# pcm_kmod_args: module parameters (the 7490: align_start=1)
+		# shellcheck disable=SC2086
+		grep -q "^$pcm_kmod " /proc/modules ||
+			insmod "$pcm_kmod" ${pcm_kmod_args:-} || {
 			log "insmod $pcm_kmod failed"
 			return 1
 		}
@@ -282,10 +339,26 @@ load_chip() {
 	# a reset park_guard holds: let go, so the module can claim the line
 	# (the upload below runs again, park_guard removed stub.second)
 	chip_unhold
-	grep -q '^opendectcell ' /proc/modules || insmod opendectcell || {
-		log "insmod opendectcell failed"
-		return 1
-	}
+	# A board with an FPGA boots chip and FPGA only from a freshly loaded
+	# module: an upload with its second FPGA load on the loaded module hung
+	# a 7490 once (docs/models/7490-DECT-analysis.md §8), every boot from a
+	# fresh module worked. Nothing has the device open here (park_guard
+	# waited for the daemon).
+	if [ -n "$fpgaf" ] && [ ! -s /var/run/opendectcell/stub.second ] &&
+		grep -q '^opendectcell ' /proc/modules; then
+		rmmod opendectcell || {
+			log "rmmod opendectcell failed, so chip and FPGA cannot be booted from a fresh module; not starting"
+			return 1
+		}
+	fi
+	if ! grep -q '^opendectcell ' /proc/modules; then
+		insmod opendectcell || {
+			log "insmod opendectcell failed"
+			return 1
+		}
+		# a fresh module has cleared the FPGA: boot chip and FPGA again
+		[ -n "$fpgaf" ] && rm -f /var/run/opendectcell/stub.second
+	fi
 	# Already booted since the last module load: keep it.
 	[ -s /var/run/opendectcell/stub.second ] && return 0
 	console_claim "$tty"
@@ -293,6 +366,7 @@ load_chip() {
 	[ -n "$mtd" ] && extra="$extra --factory-mtd $mtd --factory-offset $off"
 	[ "$strapv" = 0 ] && extra="$extra --no-strap"
 	rt=$(rfpi_test) && extra="$extra --rfpi $rt"
+	[ -n "$fpgaf" ] && extra="$extra --fpga $dir/$fpgaf"
 	# shellcheck disable=SC2086
 	/usr/sbin/dect-fwload --uart "$tty" --dect-dev /dev/dect0 \
 		--first "$dir/$first" --second "$dir/$second" --mode "$mode" \
@@ -302,6 +376,15 @@ load_chip() {
 		rm -f /var/run/opendectcell/stub.second
 		return 1
 	}
+	# The FPGA just configured gets its initialisation at once, before this
+	# returns (pcm_fpga_init, the 7490): services started after this one
+	# (the WASP's) find it done, and the bus stays running from here on.
+	# Should it fail, the daemon starts the bus and sends it itself.
+	if [ -n "$fpgaf" ] && [ -n "${pcm_fpga_init:-}" ]; then
+		# shellcheck disable=SC2086
+		$PROG $PCM_ARGS -x >/var/run/opendectcell/fpga-init.log 2>&1 ||
+			log "FPGA initialisation failed, see /var/run/opendectcell/fpga-init.log; the daemon tries again"
+	fi
 	# dect-stubd reads this to know which build's RAM addresses apply.
 	echo "$second" > /var/run/opendectcell/stub.second
 	chip_fresh=$second

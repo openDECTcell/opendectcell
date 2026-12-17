@@ -14,6 +14,8 @@
 #define DECT_FEATURE_STRAP	(1U << 1)
 #define DECT_FEATURE_GPIO_CAPTURE (1U << 2)
 #define DECT_FEATURE_PCM_RX	(1U << 3)
+/* DECT_IOC_FPGA: the board has an FPGA in the PCM path (7490). */
+#define DECT_FEATURE_FPGA	(1U << 4)
 
 struct dect_ioc_info {
 	__u32 version;
@@ -79,6 +81,34 @@ struct dect_ioc_capture {
 #define DECT_IOC_RESET	_IOW(DECT_IOC_MAGIC, 0x01, __u32)
 #define DECT_IOC_STRAP	_IOW(DECT_IOC_MAGIC, 0x02, __u32)
 #define DECT_IOC_CAPTURE _IOWR(DECT_IOC_MAGIC, 0x03, struct dect_ioc_capture)
+
+/*
+ * DECT_IOC_FPGA (boards with DECT_FEATURE_FPGA only; elsewhere EOPNOTSUPP or
+ * ENOTTY):
+ * configure the board's FPGA from a raw bitstream (the configuration data
+ * without the .bit file header). The module starts the FPGA's clock, clears
+ * the FPGA and shifts the data in (slave serial; a failed fast pass is
+ * retried slowly). The FPGA stays configured, and its clock running, until
+ * the module is unloaded. Which pins and which clock is the board's business:
+ * userspace only hands over the data.
+ *
+ * Input: data_ptr, len (1..DECT_FPGA_MAX_BYTES), flags and reserved[] zero.
+ * Output: done (the DONE pin after loading), attempts (1 or 2). Errors:
+ * EIO (DONE high while cleared), ETIMEDOUT (DONE stayed low), ENODEV (the
+ * clock output or a pin could not be had).
+ */
+#define DECT_FPGA_MAX_BYTES	(256U * 1024U)
+
+struct dect_ioc_fpga {
+	__aligned_u64 data_ptr;
+	__u32 len;
+	__u32 flags;
+	__u32 done;
+	__u32 attempts;
+	__u32 reserved[4];
+};
+
+#define DECT_IOC_FPGA	_IOWR(DECT_IOC_MAGIC, 0x04, struct dect_ioc_fpga)
 
 /*
  * PCM receive path (Phase B). The SoC is a TDM slave of the DECT chip's
