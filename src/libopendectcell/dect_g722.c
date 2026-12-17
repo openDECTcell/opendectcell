@@ -3,8 +3,9 @@
  * ITU-T G.722 sub-band ADPCM, 64 kbit/s. See dect_g722.h for the interface
  * and for how this relates to the DECT wideband bearer.
  *
+ * Clause and table numbers below refer to ITU-T G.722 (11/1988).
  * Structure follows the Recommendation's own block names so the code can be
- * read against it: the QMF of clause 3.1/4.1, then per sub-band the adaptive
+ * read against it: the QMF of clauses 3.1 and 4.4, then per sub-band the adaptive
  * quantizer (QUANTL/QUANTH), the inverse quantizers (INVQAL/INVQBL/INVQAH),
  * the scale-factor adaptation (LOGSCL/SCALEL, LOGSCH/SCALEH) and the shared
  * adaptive predictor (block 4: RECONS, PARREC, UPPOL1/2, UPZERO, DELAYA,
@@ -97,13 +98,23 @@ static const int ilb[32] = {
 	3444, 3520, 3597, 3676, 3756, 3838, 3922, 4008
 };
 
-/* 16-bit saturation, used wherever the Recommendation says "limit". */
+/* 16-bit saturation for the predictor and PCM output. */
 static int sat16(int v)
 {
 	if (v > 32767)
 		return 32767;
 	if (v < -32768)
 		return -32768;
+	return v;
+}
+
+/* G.722 clause 5.1, Table 9: sub-band signals at the QMF are signed 15-bit. */
+static int sat15(int v)
+{
+	if (v > 16383)
+		return 16383;
+	if (v < -16384)
+		return -16384;
 	return v;
 }
 
@@ -260,7 +271,8 @@ void dect_g722_init(struct dect_g722_state *st)
 		b->sp = 0;
 		b->sz = 0;
 		b->nb = 0;
-		b->det = 32;		/* the Recommendation's reset value */
+		/* DELAYL and DELAYH, clauses 6.2.1.3 and 6.2.2.3. */
+		b->det = (i == 0) ? 32 : 8;
 		for (k = 0; k < 3; k++) {
 			b->r[k] = 0;
 			b->a[k] = 0;
@@ -291,11 +303,12 @@ static void qmf_analyse(struct dect_g722_state *st, int even, int odd,
 		sum_odd += st->x[2 * i] * qmf_coeffs[i];
 		sum_even += st->x[2 * i + 1] * qmf_coeffs[11 - i];
 	}
-	*xlow = (sum_even + sum_odd) >> 14;
-	*xhigh = (sum_even - sum_odd) >> 14;
+	/* LOWT and HIGHT, clause 5.2.1: limit after the shift. */
+	*xlow = sat15((sum_even + sum_odd) >> 14);
+	*xhigh = sat15((sum_even - sum_odd) >> 14);
 }
 
-/* Receive QMF (clause 4.1): two sub-band samples in, one pair of samples out. */
+/* Receive QMF (clause 4.4): two sub-band samples in, one pair of samples out. */
 static void qmf_synthesise(struct dect_g722_state *st, int rlow, int rhigh,
 			   int16_t *out)
 {
@@ -384,11 +397,8 @@ size_t dect_g722_decode(struct dect_g722_state *st, const uint8_t *in,
 		int ril, rlow, rhigh, dlowt, dhigh;
 
 		/* INVQBL: the full 6 bits reconstruct the output signal. */
-		rlow = lo->s + mul15(lo->det, qm6[ilow]);
-		if (rlow > 16383)		/* LIMIT, clause 4.2 */
-			rlow = 16383;
-		else if (rlow < -16384)
-			rlow = -16384;
+		/* LIMIT on the decoder output, clauses 6.2.1.6 and 6.2.2.5. */
+		rlow = sat15(lo->s + mul15(lo->det, qm6[ilow]));
 
 		/* INVQAL: the predictor is driven by the 4 high bits only, so
 		 * encoder and decoder stay in step at every bit rate. */
@@ -398,7 +408,7 @@ size_t dect_g722_decode(struct dect_g722_state *st, const uint8_t *in,
 		block4(lo, dlowt);
 
 		dhigh = mul15(hi->det, qm2[ihigh]);
-		rhigh = sat16(dhigh + hi->s);
+		rhigh = sat15(dhigh + hi->s);
 		scale_high(hi, ihigh);
 		block4(hi, dhigh);
 

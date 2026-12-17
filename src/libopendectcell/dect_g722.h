@@ -3,10 +3,11 @@
  * ITU-T G.722 sub-band ADPCM, 64 kbit/s (mode 1) -- the wideband codec the
  * DECT bearer carries on the TDM voice lane.
  *
- * Written from ITU-T Recommendation G.722 (the block diagram of clauses 3 and
- * 4 and its normative tables), not ported from any implementation. Validated
- * against ffmpeg's g722 encoder and decoder used as black boxes; see
- * tests/test_g722.c and tools/g722-crosscheck.sh.
+ * Written from the block diagrams and tables in ITU-T G.722 (11/1988).
+ * tools/g722-crosscheck.sh checks interoperability with ffmpeg. For a
+ * bit-exact mode-1 speech comparison with a local ITU-T G.191 STL checkout,
+ * run make check-g722-stl STL=/path/to/STL. It checks every encoded octet
+ * and decodes the reference bitstream to check every output sample.
  *
  * One octet carries one pair of 16 kHz samples: bits 7..6 are the high
  * sub-band code, bits 5..0 the low sub-band code. So the stream runs at
