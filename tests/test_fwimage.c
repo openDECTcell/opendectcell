@@ -192,6 +192,57 @@ static void test_tlv(void)
 		 FWI_TLV_NO_SPACE);
 }
 
+/* fwi_factory_find: synthetic flash contents, no real box data. */
+static void test_factory_find(void)
+{
+	/* header + tags 1 (5), 2 (2), 3 (1), 4 (1): 17 bytes as on a 7490 */
+	static const uint8_t blk[] = { 0x02, 0x01, 0x00, 0x11,
+				       1, 5, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5,
+				       2, 2, 0xB1, 0xB2, 3, 1, 0xC1, 4, 1, 0xD1 };
+	static uint8_t flash[4096];
+	size_t off = 0;
+
+	memset(flash, 0xFF, sizeof(flash));
+	CHECK_EQ(fwi_factory_find(flash, sizeof(flash), &off), 0);
+	CHECK_EQ(fwi_factory_find(flash, 3, &off), 0);
+	CHECK_EQ(fwi_factory_find(flash, 0, &off), 0);
+
+	/* one block at an odd offset, as the offset differs per box */
+	memcpy(flash + 0x981, blk, sizeof(blk));
+	CHECK_EQ(fwi_factory_find(flash, sizeof(flash), &off), 1);
+	CHECK_EQ(off, 0x981);
+
+	/* the same header bytes with TLVs that do not fill the length */
+	static uint8_t bad[sizeof(blk)];
+	memcpy(bad, blk, sizeof(blk));
+	bad[3] = 0x12;
+	memcpy(flash + 0x200, bad, sizeof(bad));
+	CHECK_EQ(fwi_factory_find(flash, sizeof(flash), &off), 1);
+	CHECK_EQ(off, 0x981);
+
+	/* a tag 0 inside, or no 5-byte tag 1: not a factory block */
+	memcpy(bad, blk, sizeof(blk));
+	bad[11] = 0;
+	memcpy(flash + 0x300, bad, sizeof(bad));
+	memcpy(bad, blk, sizeof(blk));
+	bad[4] = 9;
+	memcpy(flash + 0x400, bad, sizeof(bad));
+	CHECK_EQ(fwi_factory_find(flash, sizeof(flash), &off), 1);
+
+	/* longer than the loader takes, or cut off by the end of the flash */
+	memcpy(bad, blk, sizeof(blk));
+	bad[2] = 0x01;
+	memcpy(flash + 0x500, bad, sizeof(bad));
+	memcpy(flash + sizeof(flash) - 10, blk, 10);
+	CHECK_EQ(fwi_factory_find(flash, sizeof(flash), &off), 1);
+	CHECK_EQ(off, 0x981);
+
+	/* a second valid block: two candidates, the first one reported */
+	memcpy(flash + 0x100, blk, sizeof(blk));
+	CHECK_EQ(fwi_factory_find(flash, sizeof(flash), &off), 2);
+	CHECK_EQ(off, 0x100);
+}
+
 /* Image with a descriptor at 0 -> patch area at 0x20, 16 bytes. */
 static void build_patchable(struct fwi_image *img)
 {
@@ -357,6 +408,7 @@ int main(void)
 	test_firstlevel();
 	test_rfpi();
 	test_tlv();
+	test_factory_find();
 	test_patch();
 	test_real_7520();
 	return CHECK_DONE();

@@ -64,7 +64,7 @@ Two facts drive the design:
 
 What the init script reads today: `fw_firstlevel`, `fw_secondlevel`,
 `dect_mode`, `uart`, `uart_kmod`, `strap`, `factory_mtd`, `factory_offset`,
-`led_path`, `pcm_kmod`, `pcm_dev`, `pcm_slots` and `quiet_console`. The other keys below are recorded
+`led_path`, `pcm_kmod`, `pcm_kmod_args`, `pcm_dev`, `pcm_slots`, `pcm_regcheck`, `pcm_ctrl_tx`, `pcm_ctrl_rx`, `pcm_pins`, `pcm_idle`, `pcm_fpga_init`, `quiet_console` and `fpga`, `fpga_pots`, `fpga_isdn`. The other keys below are recorded
 for the model but **read by nothing yet**; some are in no profile file yet.
 
 | Key | Meaning | 7412 value |
@@ -80,6 +80,12 @@ for the model but **read by nothing yet**; some are in no profile file yet.
 | `uart_is_console` | The UART is also the serial console (console must be released). Not read: the init script and the uci-defaults script release whatever getty runs on `uart` | `1` |
 | `uart_baud_rom`, `uart_baud_stub` | Baud rates for the ROM and the first-level stage | *open* |
 | `pcm_kmod` | Transport module loaded before the chip boots, where another module than openDECTcell's carries the bus (it holds the PCM clock enable); empty: none. The 7362 SL: `lantiq_tdm_pcm` | `lantiq_ssc_pcm` |
+| `pcm_kmod_args` | Parameters for `pcm_kmod` at `insmod`; empty: none. The 7490: `align_start=1 keep_running=1` (`kmod-lantiq-tdm-pcm` starts its channels aligned and starts them over after a late read; it keeps the bus running with the idle frame when the daemon closes it) | (empty) |
+| `pcm_regcheck` | `ADDR=VALUE`: `dect-stubd -A`, the channel alignment checked by content. Words 0–2 of each frame carry a register channel (address, value high, value low) in which register `ADDR` reads `VALUE`; when it does not twice in a row, the daemon restarts the transport (at most once a second). A check that never reads `VALUE` back (another bitstream) restarts once and then turns itself off. Empty: no check. The 7490: `0x28=0xcba9ed00` (POTS bitstream, *observed* 2026-12-14) | (empty) |
+| `pcm_ctrl_tx`, `pcm_ctrl_rx` | A fixed control slot (`dect-stubd -T`, `-R`, in the daemon's numbering), for a bus where the contact probe must not touch every slot; empty: probe. The 7490: `9`, `10` (bus word 9 both ways; the SSC path's receive runs one word late, as the 7362 SL's word 0 read tx 0 / rx 1) | (empty) |
+| `pcm_pins` | Space-separated `WORD=VALUE`: raw bus words `dect-stubd -W` holds at a value in every frame sent (frame-aligned transport only); empty: none. The 7490: the FPGA's idle words as FRITZ!OS sends them after its initialisation, 0-2 and 8 at `0xffff`, 3 at `0`, 4-7 at `0x0350`, 13 at `0x5555`, 14 at `0x0042` ([models/7490-DECT-analysis.md](models/7490-DECT-analysis.md) §5b); 0-2 also keep any filler away from the FPGA's register channel | (empty) |
+| `pcm_idle` | Space-separated `WORD=VALUE`: raw bus words `dect-stubd -I` puts in the transport's idle frame only, what the bus carries while the daemon writes nothing (a stopped daemon included, where the transport keeps running), not in the frames it writes; empty: none. The 7490: words 10-12 (DECT 2-4) at `0xfefe` | (empty) |
+| `pcm_fpga_init` | `dect-stubd -F`: the register writes that initialise an FPGA in the PCM path, sent once on a bus the daemon starts; with the bus found running (`keep_running`) it is not sent again, and once sent the daemon leaves the bus running at exit. The init script sends it right after the upload, before it returns (`dect-stubd -x`), and loads `pcm_kmod` afresh when chip and FPGA boot afresh. Empty: none. The 7490: `avm-tdm-fpga` (FRITZ!OS's sequence, [models/7490-DECT-analysis.md](models/7490-DECT-analysis.md) §5b) | (empty) |
 | `pcm_dev` | PCM device `dect-stubd` opens (`-d`); empty: `/dev/dect0`; `none`: the board has no PCM transport yet and the service does not start. The 7362 SL: `/dev/tdm-pcm0` (`kmod-lantiq-tdm-pcm`) | `/dev/ssc-pcm0` |
 | `uart_kmod` | Module the service loads before checking `uart`, where the firmware-load UART is not the console's; empty: none. The 7362 SL: `lantiq_usif_uart` (`kmod-lantiq-usif-uart`, `/dev/ttyUSIF0`) | (empty) |
 | `quiet_console` | `1`: the service sets the kernel console to level 1 before it starts the base, for a transport that loses frames to console lines; empty or `0`: the console is left alone (the upload still quiets it). The 7362 SL: `1` [CR 7362SL/A-0007] | (empty) |
@@ -90,6 +96,7 @@ for the model but **read by nothing yet**; some are in no profile file yet.
 | `reset_chip`, `reset_line` | The chip's reset line: GPIO chip label and line, as the openDECTcell module claims it (low = reset). The service's stop holds it through `/sys/class/gpio` when `dect-stubd` left no park record; defaults `1000000.pinctrl`, `40` (7520) | `gpio-xway`, `33` |
 | `factory_mtd`, `factory_offset` | The factory DECT config block (RFPI and calibration) | `/dev/mtd0`, `0x1e800` |
 | `factory_cfg` | Where the factory DECT config block is stored; superseded by `factory_mtd`/`factory_offset`, empty | (empty) |
+| `fpga`, `fpga_pots`, `fpga_isdn` | Boards with an FPGA in the PCM path (the 7490): which bitstream (`pots`, `isdn`; empty or `off`: none) `dect-fwload --fpga` loads after the upload, and the file names for each. UCI `fpga` overrides; the files are checked against `KNOWN_FW` like the STUB | (empty) |
 | `rfpi_fallback` | Source for the RFPI if the factory block holds the placeholder | `maca` |
 | `max_calls` | Parallel calls the STUB supports in this mode; `dect-stubd` allows three (its `twocalls` option) whatever this says | `3` |
 

@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * openDECTcell - DECT chip control for the AVM 7412 and 7362 SL.
+ * openDECTcell - DECT chip control for the AVM 7412, 7362 SL and 7490.
  *
  * Lantiq VR9 boards: reset and boot control for the DECT chip, through the
  * same /dev/dect0 ioctls as the ipq40xx module. The PCM/TDM link is not
  * ours here: kmod-lantiq-ssc-pcm runs the VR9 SSC (/dev/ssc-pcm0, 7412),
- * kmod-lantiq-tdm-pcm the VR9 TDM block (/dev/tdm-pcm0, 7362 SL), and
+ * kmod-lantiq-tdm-pcm the VR9 TDM block (/dev/tdm-pcm0, 7362 SL, 7490), and
  * dect-stubd talks to them directly. This module's own SSC engine
  * (opendectcell_ssc.c) went when nothing used it any more (2026-10-29).
  *
  * Facts: docs/models/7412-DECT-analysis.md, docs/7412-spi-tdm-and-loader.md,
- * docs/models/7362SL-DECT-analysis.md.
+ * docs/models/7362SL-DECT-analysis.md, docs/models/7490-DECT-analysis.md.
  */
+#include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/fs.h>
 #include <linux/gpio/consumer.h>
@@ -22,6 +24,10 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
+#include <linux/pinctrl/machine.h>
+#include <linux/sched.h>
+#include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
 
@@ -56,6 +62,79 @@ static struct gpiod_lookup_table fritz7362sl_gpio_lookup = {
 };
 
 /*
+ * The 7490: the 7362 SL's lines. Reset GPIO 30, low holds the chip in
+ * reset; the boot strap is GPIO 11, the USIF's RX pin, held low from before
+ * reset until 15 ms after its release [CR 7490/A-0001 §4, §6]. No
+ * clock-enable line: GPIO 7 is the FPGA's 12 MHz clock on this board
+ * [CR 7490/A-0001 §4], driven by the SoC's clock output, not as a GPIO.
+ *
+ * The FPGA (a Xilinx Spartan-3E, configured slave serial) sits in the PCM
+ * path: without it the bus has no clock [CR 7490/A-0003 §1]. Its lines, all
+ * active high in the table, the module drives the levels itself: PROG_B
+ * GPIO 15 (low clears the FPGA), CCLK GPIO 28, DIN GPIO 20, DONE GPIO 19
+ * (input, high when configured) [CR 7490/A-0003 §3.2]. "fpga-clk" (GPIO 7)
+ * is only taken as a GPIO at unload, to stop the clock (see
+ * dect_fpga_release_locked()).
+ */
+static struct gpiod_lookup_table fritz7490_gpio_lookup = {
+	.dev_id = "dect0",
+	.table = {
+		GPIO_LOOKUP("gpio-xway", 30, "reset", GPIO_ACTIVE_HIGH),
+		GPIO_LOOKUP("gpio-xway", 11, "strap", GPIO_ACTIVE_HIGH),
+		GPIO_LOOKUP("gpio-xway", 15, "fpga-prog", GPIO_ACTIVE_HIGH),
+		GPIO_LOOKUP("gpio-xway", 28, "fpga-cclk", GPIO_ACTIVE_HIGH),
+		GPIO_LOOKUP("gpio-xway", 20, "fpga-din", GPIO_ACTIVE_HIGH),
+		GPIO_LOOKUP("gpio-xway", 19, "fpga-done", GPIO_ACTIVE_HIGH),
+		GPIO_LOOKUP("gpio-xway", 7, "fpga-clk", GPIO_ACTIVE_HIGH),
+		{},
+	},
+};
+
+/*
+ * The 7490 FPGA's 12 MHz clock: the VR9 CGU's clock output 1, on GPIO 7
+ * (pin group "clkout1", function "cgu", mainline pinctrl-xway.c), 12 MHz
+ * being one of its rates (mainline arch/mips/lantiq/xway/sysctrl.c). The
+ * stock loader switches it on just before configuring the FPGA
+ * [CR 7490/A-0003 §3.4]. The pad must also be an output: the mux alone
+ * leaves the direction as it was (pinctrl-xway parameter 4 = output).
+ * And push-pull: the vendor sets the pad's OD bit [CR 7490/A-0006 §2],
+ * which pinctrl-xway calls open-drain off (parameter 1 = 0); the mux and
+ * the direction leave that bit as it was, unlike a GPIO output.
+ */
+#define XWAY_PINMUX_DEV		"1e100b10.pinmux"
+#define XWAY_PAD_OPEN_DRAIN(on)	((1UL << 16) | (on))
+#define XWAY_PAD_OUTPUT(on)	((4UL << 16) | (on))
+#define FPGA_CLOCK_STATE	"fpga-clock"
+
+static unsigned long fpga_clk_pad[] = {
+	XWAY_PAD_OPEN_DRAIN(0),
+	XWAY_PAD_OUTPUT(1),
+};
+
+static const struct pinctrl_map fritz7490_fpga_maps[] = {
+	PIN_MAP_MUX_GROUP("dect0", FPGA_CLOCK_STATE, XWAY_PINMUX_DEV,
+			  "clkout1", "cgu"),
+	PIN_MAP_CONFIGS_PIN("dect0", FPGA_CLOCK_STATE, XWAY_PINMUX_DEV,
+			    "io7", fpga_clk_pad),
+};
+
+struct dect_fpga {
+	const char *clk_dev;		/* clkdev name of the clock output */
+	const char *clk_con;
+	unsigned long clk_rate;
+	const struct pinctrl_map *maps;	/* state FPGA_CLOCK_STATE */
+	unsigned int n_maps;
+};
+
+static const struct dect_fpga fritz7490_fpga = {
+	.clk_dev = "1f103000.cgu",
+	.clk_con = "clkout1",
+	.clk_rate = 12000000,
+	.maps = fritz7490_fpga_maps,
+	.n_maps = ARRAY_SIZE(fritz7490_fpga_maps),
+};
+
+/*
  * VR9 GPIO port 0 registers, as mainline pinctrl-xway.c lays them out:
  * direction at +0x08, alternate-function selects ALT0 at +0x0C and ALT1 at
  * +0x10, one bit per pin. Requesting a pin as a GPIO switches it to the GPIO
@@ -77,6 +156,7 @@ struct dect_board {
 	 */
 	int strap_pin;
 	unsigned int strap_alt;
+	const struct dect_fpga *fpga;	/* NULL: no FPGA in the PCM path */
 };
 
 static const struct dect_board dect_boards[] = {
@@ -93,6 +173,23 @@ static const struct dect_board dect_boards[] = {
 		.strap_pin = 11,	/* USIF uart_rx: function 1, ALT0 */
 		.strap_alt = 1,
 	},
+	{
+		.compatible = "avm,fritz7490",
+		.transport = "none",	/* PCM: kmod-lantiq-tdm-pcm */
+		.gpio_lookup = &fritz7490_gpio_lookup,
+		.strap_pin = 11,	/* USIF uart_rx: function 1, ALT0 */
+		.strap_alt = 1,
+		.fpga = &fritz7490_fpga,
+	},
+	{
+		/* Same board; OpenWrt's image for boxes with Micron NAND. */
+		.compatible = "avm,fritz7490-micron",
+		.transport = "none",	/* PCM: kmod-lantiq-tdm-pcm */
+		.gpio_lookup = &fritz7490_gpio_lookup,
+		.strap_pin = 11,	/* USIF uart_rx: function 1, ALT0 */
+		.strap_alt = 1,
+		.fpga = &fritz7490_fpga,
+	},
 };
 
 struct opendectcell {
@@ -104,6 +201,14 @@ struct opendectcell {
 	struct gpio_desc *strap;
 	struct gpio_desc *clk_en;
 	void __iomem *gpio_base;	/* port 0, map only: pinctrl owns it */
+	/* FPGA (board->fpga): held from the first DECT_IOC_FPGA to unload */
+	bool fpga_maps;
+	struct clk *fpga_clk;
+	struct pinctrl *fpga_pinctrl;
+	struct gpio_desc *fpga_prog;
+	struct gpio_desc *fpga_cclk;
+	struct gpio_desc *fpga_din;
+	struct gpio_desc *fpga_done;
 };
 
 static struct opendectcell dect;
@@ -196,6 +301,211 @@ static int dect_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
+/*
+ * FPGA (slave serial), after the stock loader's sequence [CR 7490/A-0003
+ * §3.3, A-0004 §8]: PROG_B low, 500 us, DONE must be low; PROG_B high,
+ * 200 us; per bit, most significant first: CCLK low, DIN, CCLK high (1 us
+ * per edge in the slow pass); then DONE high within about 1 s, after which
+ * CCLK and DIN are left high. The fast pass is retried slowly if DONE
+ * stays low.
+ */
+#define FPGA_DONE_TIMEOUT_MS	1000
+
+/* Stop the clock, clear the FPGA, let go of everything; any partial state. */
+static void dect_fpga_release_locked(struct opendectcell *dw)
+{
+	struct gpio_desc *clk_pin;
+
+	if (dw->fpga_prog) {
+		gpiod_set_value(dw->fpga_prog, 0);
+		gpiod_put(dw->fpga_prog);
+		dw->fpga_prog = NULL;
+	}
+	if (dw->fpga_cclk) {
+		gpiod_put(dw->fpga_cclk);
+		dw->fpga_cclk = NULL;
+	}
+	if (dw->fpga_din) {
+		gpiod_put(dw->fpga_din);
+		dw->fpga_din = NULL;
+	}
+	if (dw->fpga_done) {
+		gpiod_put(dw->fpga_done);
+		dw->fpga_done = NULL;
+	}
+	if (dw->fpga_pinctrl) {
+		pinctrl_put(dw->fpga_pinctrl);
+		dw->fpga_pinctrl = NULL;
+		/*
+		 * The clock output has no disable here (mainline sysctrl.c
+		 * gives clkout no disable hook): taking the pin as a GPIO
+		 * switches it from the clock to the GPIO function, held low.
+		 */
+		clk_pin = gpiod_get(dw->misc.this_device, "fpga-clk",
+				    GPIOD_OUT_LOW);
+		if (!IS_ERR(clk_pin))
+			gpiod_put(clk_pin);
+	}
+	if (dw->fpga_clk) {
+		clk_disable(dw->fpga_clk);
+		clk_put(dw->fpga_clk);
+		dw->fpga_clk = NULL;
+	}
+}
+
+/* Clock on, pins claimed (PROG_B high, CCLK and DIN low); idempotent. */
+static int dect_fpga_claim_locked(struct opendectcell *dw)
+{
+	const struct dect_fpga *f = dw->board->fpga;
+	struct device *dev = dw->misc.this_device;
+	struct pinctrl_state *state;
+
+	if (dw->fpga_prog)
+		return 0;
+
+	dw->fpga_clk = clk_get_sys(f->clk_dev, f->clk_con);
+	if (IS_ERR(dw->fpga_clk)) {
+		pr_err("openDECTcell: FPGA clock %s.%s not found: %ld\n",
+		       f->clk_dev, f->clk_con, PTR_ERR(dw->fpga_clk));
+		dw->fpga_clk = NULL;
+		return -ENODEV;
+	}
+	if (clk_set_rate(dw->fpga_clk, f->clk_rate) || clk_enable(dw->fpga_clk)) {
+		pr_err("openDECTcell: FPGA clock %s.%s: %lu Hz refused\n",
+		       f->clk_dev, f->clk_con, f->clk_rate);
+		goto fail;
+	}
+	dw->fpga_pinctrl = pinctrl_get(dev);
+	if (IS_ERR(dw->fpga_pinctrl)) {
+		pr_err("openDECTcell: FPGA clock pin: %ld\n",
+		       PTR_ERR(dw->fpga_pinctrl));
+		dw->fpga_pinctrl = NULL;
+		goto fail;
+	}
+	state = pinctrl_lookup_state(dw->fpga_pinctrl, FPGA_CLOCK_STATE);
+	if (IS_ERR(state) || pinctrl_select_state(dw->fpga_pinctrl, state)) {
+		pr_err("openDECTcell: FPGA clock pin: state not selected\n");
+		goto fail;
+	}
+
+	dw->fpga_prog = gpiod_get(dev, "fpga-prog", GPIOD_OUT_HIGH);
+	dw->fpga_cclk = gpiod_get(dev, "fpga-cclk", GPIOD_OUT_LOW);
+	dw->fpga_din = gpiod_get(dev, "fpga-din", GPIOD_OUT_LOW);
+	dw->fpga_done = gpiod_get(dev, "fpga-done", GPIOD_IN);
+	if (IS_ERR(dw->fpga_prog) || IS_ERR(dw->fpga_cclk) ||
+	    IS_ERR(dw->fpga_din) || IS_ERR(dw->fpga_done)) {
+		pr_err("openDECTcell: FPGA lines not claimed\n");
+		if (IS_ERR(dw->fpga_prog))
+			dw->fpga_prog = NULL;
+		if (IS_ERR(dw->fpga_cclk))
+			dw->fpga_cclk = NULL;
+		if (IS_ERR(dw->fpga_din))
+			dw->fpga_din = NULL;
+		if (IS_ERR(dw->fpga_done))
+			dw->fpga_done = NULL;
+		goto fail;
+	}
+	return 0;
+fail:
+	dect_fpga_release_locked(dw);
+	return -ENODEV;
+}
+
+static void dect_fpga_shift(struct opendectcell *dw, const u8 *data, u32 len,
+			    bool slow)
+{
+	u32 i;
+	int bit;
+
+	for (i = 0; i < len; i++) {
+		for (bit = 7; bit >= 0; bit--) {
+			gpiod_set_value(dw->fpga_cclk, 0);
+			gpiod_set_value(dw->fpga_din, (data[i] >> bit) & 1);
+			if (slow)
+				udelay(1);
+			gpiod_set_value(dw->fpga_cclk, 1);
+			if (slow)
+				udelay(1);
+		}
+		/* CCLK may pause in slave serial: let others run. */
+		if ((i & 1023) == 1023)
+			cond_resched();
+	}
+}
+
+static int dect_fpga_program_locked(struct opendectcell *dw, const u8 *data,
+				    u32 len, bool slow)
+{
+	unsigned long deadline;
+
+	gpiod_set_value(dw->fpga_cclk, 0);
+	gpiod_set_value(dw->fpga_din, 0);
+	gpiod_set_value(dw->fpga_prog, 0);
+	usleep_range(500, 600);
+	if (gpiod_get_value(dw->fpga_done)) {
+		pr_err("openDECTcell: FPGA DONE not low with PROG_B low\n");
+		return -EIO;
+	}
+	gpiod_set_value(dw->fpga_prog, 1);
+	usleep_range(200, 300);
+
+	dect_fpga_shift(dw, data, len, slow);
+
+	deadline = jiffies + msecs_to_jiffies(FPGA_DONE_TIMEOUT_MS) + 1;
+	while (!gpiod_get_value(dw->fpga_done) && time_before(jiffies, deadline))
+		usleep_range(10, 20);
+	gpiod_set_value(dw->fpga_cclk, 1);
+	gpiod_set_value(dw->fpga_din, 1);
+	return gpiod_get_value(dw->fpga_done) ? 0 : -ETIMEDOUT;
+}
+
+static long dect_ioctl_fpga(struct opendectcell *dw, void __user *uarg)
+{
+	struct dect_ioc_fpga req;
+	unsigned int i;
+	u8 *data;
+	int ret;
+
+	if (!dw->board->fpga)
+		return -EOPNOTSUPP;
+	if (copy_from_user(&req, uarg, sizeof(req)))
+		return -EFAULT;
+	if (req.flags || !req.len || req.len > DECT_FPGA_MAX_BYTES)
+		return -EINVAL;
+	for (i = 0; i < ARRAY_SIZE(req.reserved); i++)
+		if (req.reserved[i])
+			return -EINVAL;
+
+	data = kvmalloc(req.len, GFP_KERNEL);
+	if (!data)
+		return -ENOMEM;
+	if (copy_from_user(data, u64_to_user_ptr(req.data_ptr), req.len)) {
+		kvfree(data);
+		return -EFAULT;
+	}
+
+	mutex_lock(&dw->lock);
+	ret = dect_fpga_claim_locked(dw);
+	if (!ret) {
+		req.attempts = 1;
+		ret = dect_fpga_program_locked(dw, data, req.len, false);
+		if (ret == -ETIMEDOUT) {
+			req.attempts = 2;
+			ret = dect_fpga_program_locked(dw, data, req.len, true);
+		}
+		req.done = gpiod_get_value(dw->fpga_done) ? 1 : 0;
+		pr_info("openDECTcell: FPGA %s: %u bytes, %u pass(es)\n",
+			req.done ? "configured" : "NOT configured", req.len,
+			req.attempts);
+	}
+	mutex_unlock(&dw->lock);
+	kvfree(data);
+
+	if (ret != -ENODEV && copy_to_user(uarg, &req, sizeof(req)))
+		return -EFAULT;
+	return ret;
+}
+
 static long dect_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct opendectcell *dw = file->private_data;
@@ -207,6 +517,8 @@ static long dect_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		info.version = DECT_IOC_VERSION;
 		info.stage = DECT_STAGE_A;
 		info.features = DECT_FEATURE_RESET | DECT_FEATURE_STRAP;
+		if (dw->board->fpga)
+			info.features |= DECT_FEATURE_FPGA;
 		strscpy(info.board, dw->board->compatible, sizeof(info.board));
 		strscpy(info.transport, dw->board->transport,
 			sizeof(info.transport));
@@ -248,6 +560,8 @@ static long dect_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		}
 		mutex_unlock(&dw->lock);
 		return 0;
+	case DECT_IOC_FPGA:
+		return dect_ioctl_fpga(dw, (void __user *)arg);
 	case DECT_IOC_PCM_CONFIG:
 	case DECT_IOC_PCM_STEP:
 	case DECT_IOC_PCM_REGS:
@@ -304,8 +618,19 @@ static int __init dect_init(void)
 	dect.misc.parent = NULL;
 
 	gpiod_add_lookup_table(board->gpio_lookup);
+	if (board->fpga) {
+		ret = pinctrl_register_mappings(board->fpga->maps,
+						board->fpga->n_maps);
+		if (ret) {
+			gpiod_remove_lookup_table(board->gpio_lookup);
+			return ret;
+		}
+		dect.fpga_maps = true;
+	}
 	ret = misc_register(&dect.misc);
 	if (ret) {
+		if (dect.fpga_maps)
+			pinctrl_unregister_mappings(board->fpga->maps);
 		gpiod_remove_lookup_table(board->gpio_lookup);
 		return ret;
 	}
@@ -332,6 +657,8 @@ static int __init dect_init(void)
 			if (dect.clk_en)
 				gpiod_put(dect.clk_en);
 			misc_deregister(&dect.misc);
+			if (dect.fpga_maps)
+				pinctrl_unregister_mappings(board->fpga->maps);
 			gpiod_remove_lookup_table(board->gpio_lookup);
 			return -ENOMEM;
 		}
@@ -346,11 +673,14 @@ static void __exit dect_exit(void)
 	misc_deregister(&dect.misc);
 	mutex_lock(&dect.lock);
 	dect_close_locked(&dect);
+	dect_fpga_release_locked(&dect);
 	mutex_unlock(&dect.lock);
 	if (dect.gpio_base)
 		iounmap(dect.gpio_base);
 	if (dect.clk_en)
 		gpiod_put(dect.clk_en);
+	if (dect.fpga_maps)
+		pinctrl_unregister_mappings(dect.board->fpga->maps);
 	gpiod_remove_lookup_table(dect.board->gpio_lookup);
 	pr_info("openDECTcell: chip control unloaded\n");
 }
@@ -360,4 +690,4 @@ module_exit(dect_exit);
 
 MODULE_LICENSE("GPL v2");
 MODULE_AUTHOR("openDECTcell contributors");
-MODULE_DESCRIPTION("DECT chip control for the AVM 7412 and 7362 SL");
+MODULE_DESCRIPTION("DECT chip control for the AVM 7412, 7362 SL and 7490");

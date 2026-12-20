@@ -62,6 +62,22 @@ define Package/opendectcell-fritz7362sl/description
   alone, on a 7362 SL.
 endef
 
+# The FRITZ!Box 7490 takes the 7362 SL's transports (the same pins and blocks,
+# [CR 7490/A-0001]); its own package for the same reason as the 7362 SL's.
+define Package/opendectcell-fritz7490
+  $(call Package/opendectcell/Default)
+  TITLE:=opendectcell for the FRITZ!Box 7490 (its transport modules)
+  DEPENDS:=@TARGET_lantiq_xrx200 +opendectcell \
+	+kmod-lantiq-tdm-pcm +kmod-lantiq-usif-uart
+endef
+
+define Package/opendectcell-fritz7490/description
+  Installs opendectcell with the kernel modules the FRITZ!Box 7490 needs:
+  kmod-lantiq-usif-uart for the chip's firmware upload and
+  kmod-lantiq-tdm-pcm for its PCM link. Install this one, not opendectcell
+  alone, on a 7490. Experimental: run on one 7490 so far.
+endef
+
 define Package/opendectcell/conffiles
 /etc/config/opendectcell
 /etc/opendectcell/profiles/
@@ -128,16 +144,16 @@ endef
 
 define KernelPackage/opendectcell-lantiq
   SUBMENU:=Voice over IP
-  TITLE:=FRITZ!Box 7412 and 7362 SL DECT chip control
+  TITLE:=FRITZ!Box 7412, 7362 SL and 7490 DECT chip control
   URL:=https://github.com/openDECTcell/opendectcell
   DEPENDS:=@TARGET_lantiq_xrx200
   FILES:=$(PKG_BUILD_DIR)/kernel/opendectcell.ko
 endef
 
 define KernelPackage/opendectcell-lantiq/description
-  Kernel module for opendectcell on the FRITZ!Box 7412 and 7362 SL: the DECT
-  chip's reset (/dev/dect0). On the 7412 the PCM/TDM link is
-  kmod-lantiq-ssc-pcm, on the 7362 SL kmod-lantiq-tdm-pcm. Not loaded at
+  Kernel module for opendectcell on the FRITZ!Box 7412, 7362 SL and 7490: the
+  DECT chip's reset (/dev/dect0). On the 7412 the PCM/TDM link is
+  kmod-lantiq-ssc-pcm, on the 7362 SL and 7490 kmod-lantiq-tdm-pcm. Not loaded at
   boot; the opendectcell service loads it.
 endef
 
@@ -146,7 +162,8 @@ ifdef CONFIG_TARGET_lantiq_xrx200
 endif
 
 # A board profile ships with the target it runs on, so a 7520 does not carry the
-# 7412's and the other way round. The 7362 SL's rides in its own package, below.
+# 7412's and the other way round. The 7362 SL's and 7490's ride in their own
+# packages, below.
 ifdef CONFIG_TARGET_ipq40xx
   OPENDECTCELL_BOARDS:=avm,fritzbox-7530
 endif
@@ -233,6 +250,13 @@ define Package/opendectcell-fritz7362sl/install
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/boards/avm,fritz7362sl $(1)/usr/share/opendectcell/boards/
 endef
 
+define Package/opendectcell-fritz7490/install
+	$(INSTALL_DIR) $(1)/usr/share/opendectcell/boards
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/boards/avm,fritz7490 $(1)/usr/share/opendectcell/boards/
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/boards/avm,fritz7490 \
+		$(1)/usr/share/opendectcell/boards/avm,fritz7490-micron
+endef
+
 define Package/opendectcell-carddav/install
 	$(INSTALL_DIR) $(1)/usr/share/opendectcell
 	$(INSTALL_BIN) ./files/carddav.uc $(1)/usr/share/opendectcell/carddav.uc
@@ -242,5 +266,6 @@ $(eval $(call BuildPackage,opendectcell-baresip))
 $(eval $(call BuildPackage,opendectcell-cell))
 $(eval $(call BuildPackage,opendectcell-carddav))
 $(eval $(call BuildPackage,opendectcell-fritz7362sl))
+$(eval $(call BuildPackage,opendectcell-fritz7490))
 $(eval $(call KernelPackage,opendectcell-ipq40xx))
 $(eval $(call KernelPackage,opendectcell-lantiq))

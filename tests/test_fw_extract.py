@@ -22,6 +22,7 @@ spec.loader.exec_module(fwx)
 
 FIRST = b':10000000FIRSTSTAGEFAKE0000000000000000\n'
 SECOND = b':10000000SECONDSTAGEFAKE000000000000000\n'
+BIT = b'\x00\x09FAKE BITSTREAM, NOT A REAL ONE'
 failed = 0
 
 
@@ -147,6 +148,48 @@ def main():
             check(rc == 1, 'the NAND reader skips other members, got %d' % rc)
         finally:
             fwx.AvmNandFs = real
+
+        # the 7490's 07.63 layout: filesystem.image is a SquashFS whose one
+        # real file is the root filesystem, itself a SquashFS
+        outer = os.path.join(t, 'outer')
+        os.makedirs(outer)
+        shutil.copy(sq, os.path.join(outer, 'filesystem_core.squashfs'))
+        with open(os.path.join(outer, 'version'), 'wb') as f:
+            f.write(b'nested test\n')
+        nest_sq = os.path.join(t, 'nested.sqfs')
+        subprocess.run(['mksquashfs', outer, nest_sq, '-comp', 'xz',
+                        '-noappend', '-quiet'], check=True,
+                       stdout=subprocess.DEVNULL)
+        nest_img = os.path.join(t, 'FRITZ.Box_nested.image')
+        with tarfile.open(nest_img, 'w') as tar:
+            tar.add(nest_sq, arcname='./var/tmp/filesystem.image')
+        out_dir = os.path.join(t, 'out9')
+        rc, text = run(nest_img, '-o', out_dir)
+        check(rc == 0, 'nested SquashFS in a tar, got %d' % rc)
+        check(os.path.exists(os.path.join(out_dir,
+                                          'dectfw_secondlevel_441-test.hex')),
+              'second stage found in the inner SquashFS')
+
+        # the 7490's FPGA bitstreams: found with the STUB, renamed, hinted
+        bitroot = os.path.join(t, 'root7490')
+        bitdir = os.path.join(bitroot, 'lib', 'modules')
+        os.makedirs(bitdir)
+        for name, data in (('dectfw_firstlevel_441_slow.hex', FIRST),
+                           ('dectfw_secondlevel_441.hex', SECOND),
+                           ('bitfile_pots.bit', BIT),
+                           ('other.bit', b'not a bitstream')):
+            with open(os.path.join(bitdir, name), 'wb') as f:
+                f.write(data)
+        fwx.KNOWN[hashlib.sha256(BIT).hexdigest()] = (
+            'test', 't3', 'FPGA, analog line', 'fpga_pots-test.bit')
+        out_dir = os.path.join(t, 'out10')
+        rc, text = run(bitroot, '-o', out_dir)
+        check(rc == 0, 'STUB and FPGA bitstream, got %d' % rc)
+        check(os.path.exists(os.path.join(out_dir, 'fpga_pots-test.bit')),
+              'FPGA bitstream saved under its build name')
+        check(not os.path.exists(os.path.join(out_dir, 'other.bit')),
+              'other .bit files are not taken')
+        check('/*.bit ' in text, 'upload hint for the bitstream')
 
         # nothing to find
         empty = os.path.join(t, 'empty.bin')

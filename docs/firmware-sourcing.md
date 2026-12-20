@@ -23,12 +23,12 @@ The per-device **calibration data** is different: it is read at runtime from the
 
 ### 2a. The LuCI upload page (2026-10-31)
 
-The page does **not** read an AVM image in the browser: the user runs the extractor on the PC first, then uploads the two `.hex` files it wrote (option 2c; reading the image in JavaScript stays possible later). On the Firmware tab, and on the cell page in cell mode, one row per file the board needs: its name, the SHA-256 the board profile pins (or "any build openDECTcell knows" on the 7520, whose profile has no pin), its state, *Upload…* and *Delete*.
+The page does **not** read an AVM image in the browser: the user runs the extractor on the PC first, then uploads the two `.hex` files it wrote (option 2c; reading the image in JavaScript stays possible later). On the Firmware tab, and on the cell page in cell mode, one row per file the board needs (on the 7490 a third, the FPGA bitstream the init script would load: `fpga_pots` unless UCI `fpga` says `isdn`; none with `fpga off`): its name, the SHA-256 the board profile pins (or "any build openDECTcell knows" on the 7520, whose profile has no pin), its state, *Upload…* and *Delete*.
 
 - The browser refuses a file over 400 000 bytes before sending it, and LuCI's own `cgi-upload` leaves it in `/var/run/opendectcell-ui/opendectcell-fw-upload.<role>`.
 - `/usr/share/opendectcell/firmware.sh install <role> <file>` (the package `opendectcell`) takes it from there: it accepts only that path (no `..`, no symlink), takes the destination name from the board profile or the `first`/`second` options, never from the browser, and checks the SHA-256. Wrong build for the board, unknown build, or a known build under another build's name (the name decides the chip RAM addresses the daemon uses) are refused, and the old file stays. With `fw_allow_unverified` it lets them in, as the init script lets them run. A good file is written to `.<name>.new` with mode 0600 and moved into place.
 - A new file takes effect at the next chip boot, not at once.
-- ACL: `luci-app-opendectcell` may run only `firmware.sh status`, `install first|second` of the one upload file each, `delete first|second`, write `/var/run/opendectcell-ui/opendectcell-fw-upload.*` and use `cgi-io` upload.
+- ACL: `luci-app-opendectcell` may run only `firmware.sh status`, `install first|second|fpga` of the one upload file each, `delete first|second|fpga`, write `/var/run/opendectcell-ui/opendectcell-fw-upload.*` and use `cgi-io` upload.
 - The hash table is kept in three places: this script, the init script (hashes) and `tools/dect-fw-extract.py` (hashes and names). `tests/test_firmware_sh.py` (in `make check`) fails if they drift. The 7362 SL's builds are in all three since 2026-11-01: its second stage as `dectfw_secondlevel_441-07.18-7362sl.hex`, its first stage (the 7412's file) under the 7412's name.
 - Tested: the script, under dash and busybox ash, against a scratch folder, board profile and `uci`. **Not yet tested on a box:** the browser side (file picker, `cgi-upload` and its ACL, the table, delete) and the extractor on a real image.
 
@@ -48,6 +48,9 @@ Our protocol knowledge belongs to one specific STUB build per model, so the prof
 | 7362 SL | `FRITZ.Box_7362_SL-07.18.image` | `8aae3b5e3450fd2c9999e003068e786096c11d8ef53f7d47c25cebd057a797d3` |
 | 7520 | `FRITZ.Box_7520-08.25.image` | `7cac33c72b2222468f34033a15c35487aa35062265ab0013bb480068ebab7b31` |
 | 7520 | `FRITZ.Box_7520-07.56.image` | `9bdb332678f981d83ac31cf1b68c489ab9c979e2ac601d18b81bb802f16d0d20` |
+| 7490 | `FRITZ.Box_7490-07.63.image` | `f16a1583c254f80d3e27be1026b937efbd7852a57435e6babdfcae1833ecf4e2` |
+
+**The 7490 also needs its FPGA bitstream** (the FPGA sits in the PCM path, [models/7490-DECT-analysis.md](models/7490-DECT-analysis.md) §5a). The extractor takes it from the same image and saves both line types: `fpga_pots-07.63-7490.bit` (`173638dd…b7403e1`, the default) and `fpga_isdn-07.63-7490.bit` (`e17d79e4…171b90ef`) [CR 7490/A-0003 §4]. Like the STUB it is never shipped; the hash table has both. It is uploaded like the STUB files, in the Firmware tab's third row (2026-12-15: row and install shown on the 7490; the browser's file upload of the bitstream not yet tried there).
 
 For developers, the UCI option `fw_allow_unverified` lets an unknown build through, with a warning in the log.
 

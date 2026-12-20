@@ -20,6 +20,7 @@ Do not confuse these with the **handset** profiles in
 | [avm,fritzbox-7530](avm,fritzbox-7530) | FRITZ!Box 7520 and 7530 (IPQ4019) | `ipq40xx` |
 | [avm,fritz7412](avm,fritz7412) | FRITZ!Box 7412 (Lantiq VR9, SSC) | `lantiq/xrx200` |
 | [avm,fritz7362sl](avm,fritz7362sl) | FRITZ!Box 7362 SL (Lantiq VR9, TDM, USIF UART) | `lantiq/xrx200` |
+| [avm,fritz7490](avm,fritz7490) | FRITZ!Box 7490 (Lantiq VR9, TDM, USIF UART, FPGA in the PCM path; bench gates G1-G7 passed 2026-12-14; as the service a handset registered and a SIP call worked 2026-12-15); also installed as `avm,fritz7490-micron` | `lantiq/xrx200` |
 
 **Naming rule:** the file name is the box's OpenWrt `board_name`, the content
 of `/tmp/sysinfo/board_name` on a running box (the 7520 reports the 7530's
@@ -65,10 +66,11 @@ Defaults are the init script's built-in 7520/7530 values where it has one.
 | `pcm_dev` | PCM device `dect-stubd` opens (`-d`). Empty: `/dev/dect0`. `none`: no transport yet, the service does not start | 7412, 7362 SL | init script |
 | `pcm_slots` | 16-bit slots per frame (`-c`). Empty: the driver's default | 7412, 7362 SL | init script |
 | `quiet_console` | `1`: kernel console level set to 1 before the base starts, for transports that lose frames to console lines | 7362 SL | init script |
+| `fpga`, `fpga_pots`, `fpga_isdn` | FPGA in the PCM path: the bitstream to load after the upload (`pots`, `isdn`, `off`; UCI `fpga` overrides) and its file names | 7490 | init script (`dect-fwload --fpga`) |
 | `strap` | `0`: the uploader leaves the boot strap alone (`dect-fwload --no-strap`). Default `1` (UCI option `strap` overrides) | all | init script |
 | `led_path` | Brightness file of the DECT LED, driven by `dect-stubd` (`led=` option). Default the 7520's `green:fon` | all | init script |
 | `reset_chip`, `reset_line` | GPIO chip label and line of the chip's reset, as the kernel module claims it; the service uses them to hold the chip in reset on stop when no park record exists. Defaults `1000000.pinctrl`, `40` | 7412, 7362 SL | init script |
-| `factory_mtd`, `factory_offset` | Where the factory DECT block (RFPI, calibration) sits: device and offset. Defaults `/dev/mtd5`, `0x3d000` | all | init script (`dect-fwload --factory-mtd/--factory-offset`; UCI overrides), LuCI |
+| `factory_mtd`, `factory_offset` | Where the factory DECT block (RFPI, calibration) sits: device and offset; offset `auto` searches the device for the one block (the 7490). Defaults `/dev/mtd5`, `0x3d000` | all | init script (`dect-fwload --factory-mtd/--factory-offset`; UCI overrides), LuCI |
 | `factory_cfg` | Older way of naming the factory block; empty, superseded by the two above | 7412, 7362 SL | nothing |
 | `rfpi_fallback` | Source of the RFPI if the factory block holds the placeholder | 7412, 7362 SL | nothing yet |
 | `max_calls` | Parallel calls the STUB supports in this mode | all | nothing: `dect-stubd` decides itself |

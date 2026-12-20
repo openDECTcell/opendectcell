@@ -18,7 +18,7 @@ target gets one or the other, never both.
 | [opendectcell_ipq40xx.c](opendectcell_ipq40xx.c) | Module entry, board table, `/dev/dect0` (`file_operations`, ioctls), reset and boot-strap GPIOs, restoring the UART pin after a strap, read-only GPIO capture for diagnostics | 7520 / 7530 (IPQ4019) |
 | [opendectcell_pcm.c](opendectcell_pcm.c) | The PCM/TDM path through the IPQ4019 audio block (ADSS): clocks, pins, TDM slave setup, MBOX DMA rings, receive and transmit, the stepwise bring-up | 7520 / 7530 |
 | [opendectcell_pcm.h](opendectcell_pcm.h) | Interface between the two files above: `struct dect_pcm_board` (physical addresses, IRQ, pins) and the `dect_pcm_*` functions | 7520 / 7530 |
-| [opendectcell_lantiq.c](opendectcell_lantiq.c) | Module entry, board table, `/dev/dect0` for reset and boot strap only; no audio | 7412, 7362 SL (Lantiq VR9) |
+| [opendectcell_lantiq.c](opendectcell_lantiq.c) | Module entry, board table, `/dev/dect0` for reset and boot strap, and on the 7490 the FPGA in the PCM path (12 MHz clock, slave-serial configuration); no audio | 7412, 7362 SL, 7490 (Lantiq VR9) |
 | [include/uapi/opendectcell.h](include/uapi/opendectcell.h) | The userspace interface of `/dev/dect0`: ioctl numbers, structures, block format | all |
 | [include/uapi/ssc_pcm.h](include/uapi/ssc_pcm.h) | A copy of the uapi of `kmod-lantiq-ssc-pcm` (`/dev/ssc-pcm0`, version 3), which `dect-stubd` uses on the 7412. Not ours to change here | 7412 |
 
@@ -40,6 +40,7 @@ Userspace never sees GPIO numbers or register addresses.
 | `avm,fritzbox-7530` (also the 7520) | `opendectcell_ipq40xx.c` | `ipq40xx-tdm` | reset GPIO 40, strap GPIO 16 (UART RX), PCM pins GPIO 20-27 | this module (`opendectcell_pcm.c`) |
 | `avm,fritz7412` | `opendectcell_lantiq.c` | `none` | reset GPIO 33; GPIO 7 (PCM clock enable) held high from load to unload; a strap line (GPIO 8) is in the table but the board profile sets `strap=0`, so it is not used | `kmod-lantiq-ssc-pcm`, `/dev/ssc-pcm0` |
 | `avm,fritz7362sl` | `opendectcell_lantiq.c` | `none` | reset GPIO 30, strap on GPIO 11 (the USIF RX pin, handed back afterwards) | `kmod-lantiq-tdm-pcm`, `/dev/tdm-pcm0` |
+| `avm,fritz7490`, `avm,fritz7490-micron` | `opendectcell_lantiq.c` | `none` | as the 7362 SL: reset GPIO 30, strap on GPIO 11. FPGA (on `DECT_IOC_FPGA`): 12 MHz from the CGU's `clkout1` on GPIO 7, PROG_B GPIO 15, CCLK 28, DIN 20, DONE 19 [CR 7490/A-0003 §3]. Upload and FPGA load tested 2026-12-14 | `kmod-lantiq-tdm-pcm`, `/dev/tdm-pcm0` |
 
 The GPIO numbers come from the tables in the two `.c` files. The device node
 is created with mode 0600 (root only).
@@ -48,7 +49,7 @@ is created with mode 0600 (root only).
 
 Header: [include/uapi/opendectcell.h](include/uapi/opendectcell.h), magic `'D'`,
 `DECT_IOC_VERSION` 2. `INFO` returns the board, transport and a feature
-bitmask (`DECT_FEATURE_RESET`, `_STRAP`, `_GPIO_CAPTURE`, `_PCM_RX`).
+bitmask (`DECT_FEATURE_RESET`, `_STRAP`, `_GPIO_CAPTURE`, `_PCM_RX`, `_FPGA`).
 
 | Ioctl | Does | 7520/7530 | 7412, 7362 SL | Used by |
 |---|---|---|---|---|
@@ -60,6 +61,7 @@ bitmask (`DECT_FEATURE_RESET`, `_STRAP`, `_GPIO_CAPTURE`, `_PCM_RX`).
 | `DECT_IOC_PCM_CONFIG` | Slots per frame, delays, block size, descriptors, TX flag; only at step 0 | yes | `-EOPNOTSUPP` | `dect-stubd`, `dect-pcmcap` |
 | `DECT_IOC_PCM_REGS`, `DECT_IOC_PCM_STATS` | Register dump and counters, for bring-up and the monitor | yes | `-EOPNOTSUPP` | `dect-pcmcap`, `dect-stubd` (stats) |
 | `DECT_IOC_PCM_TX_FRAME` | Set the frame sent when the write queue is empty | yes | `-EOPNOTSUPP` | `dect-pcmcap` |
+| `DECT_IOC_FPGA` | Configure the board's FPGA from raw bitstream data (`struct dect_ioc_fpga`); the FPGA stays configured and clocked until unload, which stops the clock and clears it | `-ENOTTY` | 7490 only (`DECT_FEATURE_FPGA`), else `-EOPNOTSUPP` | `dect-fwload --fpga` |
 
 Besides the ioctls, the 7520/7530 device supports `read()` (whole
 `struct dect_pcm_block` records: header plus raw DMA payload), `write()`
