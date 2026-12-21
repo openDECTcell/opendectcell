@@ -20,6 +20,24 @@ static int ic_start(struct stubd *s, int side, uint64_t now);
  * is asynchronous, and AVM sends 0x022D from state-dependent paths rather
  * than as a fixed third mail [CR A-0029 §2, A-0030 §2 Q6].
  */
+/*
+ * The DCX81's PCM framing sync for a voice slot: 0x0250 {slot, 0x5A}, which
+ * stock's audio driver sends when it opens a call's slot [CR 4050/A-0013
+ * §4a]. Its order against 0x0251/0x0230 is not fixed there; we send it
+ * first. The STUB's confirm is not identified, so the mails of the next two
+ * seconds are logged (handle_reg_mail()).
+ */
+static void send_pcm_sync(struct stubd *s, uint16_t mask)
+{
+	uint8_t p[2] = { 0u, 0x5Au };
+
+	while (p[0] < 15u && !(mask & (1u << p[0])))
+		p[0]++;
+	chip_mail(s, 0x0250u, p, sizeof(p));
+	s->reg.sync_ms = mono_ms();
+	printf("call: PCM framing sync: 0x0250 {%02x 5a}\n", p[0]);
+}
+
 static void send_audio_bind(struct stubd *s, uint8_t handle)
 {
 	const struct audio_cfg *a = &s->audio;
@@ -30,6 +48,8 @@ static void send_audio_bind(struct stubd *s, uint8_t handle)
 	/* the DCX81: byte 4 is the wideband flag [CR 4050/A-0012 §1b] */
 	uint8_t mode = a->dcx81 ? (uint8_t)(wb ? 1u : 0u) : a->mode;
 
+	if (a->dcx81)
+		send_pcm_sync(s, a->mask);
 	/* selector valid 1..6 [CR A-CodecModes-3]; the STUB stores gain << 8 */
 	dect_base_audio_param(&s->base, handle, a->sel, a->gain);
 	chip_assign(s, handle, flags, a->mask, mode, codec);
@@ -551,6 +571,8 @@ static void xlane_bind(struct stubd *s, struct side_link *sl, int i)
 	sl->bl->lane = i;
 	mask = (uint16_t)(1u << x->channel);
 
+	if (a->dcx81)
+		send_pcm_sync(s, mask);
 	dect_base_audio_param(&s->base, x->handle, x->channel /* selector */,
 			      a->gain);
 	flags = (uint8_t)((a->flags & 0xB0u) | (1u << (x->channel - 1u)) |

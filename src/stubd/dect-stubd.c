@@ -202,6 +202,12 @@ uint32_t sub_uak_base = SUB_UAK_BASE_0825;
 /* Route a received mail into the registration stack (when -g). */
 static void handle_reg_mail(struct stubd *s, const struct dect_mail *m, uint64_t now)
 {
+	/* the DCX81's sync confirm is not identified: show what follows */
+	if (s->reg.sync_ms && now - s->reg.sync_ms < 2000u)
+		printf("call: after 0x0250: mail 0x%04x, %u bytes%s%02x %02x\n",
+		       m->prim, m->param_len, m->param_len ? ": " : " ",
+		       m->param_len > 0 ? m->param[0] : 0u,
+		       m->param_len > 1 ? m->param[1] : 0u);
 	switch (m->prim) {
 	/* the connection mails are the library's (dect_base.h, S6a) */
 	case 0x0209:

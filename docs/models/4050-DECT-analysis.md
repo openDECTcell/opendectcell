@@ -403,6 +403,15 @@ and the STUB fell silent from that moment (14:12:44): no 0x0242, no mail for the
 PCM and the control channel without a fault. The stop at 14:16 held the chip in reset ("PARK NOT
 CONFIRMED"). Three calls so far, the same result: **the DCX81 stops at 0x0230**, whatever follows.
 
+**From A-4050-0013.** The low nibble of the 0x0230 channel byte is the PCM slot number (not a DSP
+channel), bit 6 is set for G.722 and G.711, the mask is that slot's bit, the extra byte 0: the
+daemon's `{link, 41, 02 00, .., 00}` carries stock's values, the wideband flag aside (stock takes it
+from the audio type the handset reports; the value for G.722 is unknown). What stock sends and we
+did not: **0x0250 `{slot, 0x5A}`, a PCM framing sync** that its audio driver sends when it opens a
+call's slot, holding the slot's data back until the STUB confirms (confirm mail not identified;
+order against 0x0230 not fixed). `-a dcx81` now sends 0x0250 before 0x0251/0x0230 and logs every
+mail of the next 2 s ("after 0x0250") to find the confirm. No voice set-up mail at start-up was found.
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -421,7 +430,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | Q-4050-0010 | What starts the TDM clock after loading |
 | Q-4050-0011 | LPASS PCM bring-up at register level |
 | Q-4050-0012 | Audio channel mails and voice slots on the DCX81 (after the silent STUB of §2k) (answered, §2l) |
-| Q-4050-0013 | The values in 0x0230, the usable slot mask, PCM to TDM slot, voice set-up before the bind (§2l) |
+| Q-4050-0013 | The values in 0x0230, the usable slot mask, PCM to TDM slot, voice set-up before the bind (§2l) (answered) |
 
 ## 4. What the port touches (per AGENTS.md §1b)
 

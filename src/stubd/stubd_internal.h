@@ -857,7 +857,8 @@ struct stubd {
 		unsigned alert_ms;
 		int      bind_first;
 		/*
-		 * dcx81: the DCX81 STUB's audio mails [CR 4050/A-0012]. The
+		 * dcx81: the DCX81 STUB's audio mails [CR 4050/A-0012,
+		 * A-0013]. 0x0250 {slot, 0x5A} goes first, the framing sync. The
 		 * 0x0230 master byte is the wideband flag (1 for a G.722
 		 * call), no 0x022D follows the bind (on the DCX81 it is a
 		 * mute-mode mail, never part of the connect), and 0x0233
@@ -1031,6 +1032,7 @@ struct stubd {
 		unsigned seq_idx;
 		uint8_t  remode_handle;	/* handle the call bound on; 0 is valid */
 		uint64_t bind_ms;	/* when 0x0230 went out, for the fallback */
+		uint64_t sync_ms;	/* when the DCX81's 0x0250 went out */
 		uint64_t status_ms;	/* when the last 0xF624 poll went out */
 		uint16_t counter[11];	/* previous 0xF625 counters, for deltas */
 		uint16_t frames_last;	/* previous [36..37], for wrap detection */
