@@ -327,7 +327,11 @@ Fix, tested on the box with the radio off (`dect-stubd` without `-g`/`-M`, so no
   `-T 0 -R 0`), and four runs in a row (fresh boot, then three restarts) each had the contact
   answered (2 answers, session up, 0 gaps).
 
-**Not tested yet:** the service path with these changes, and a registration with the radio on.
+Service path, radio on (agreed with the owner, 2026-12-21): `/etc/init.d/opendectcell start` uploaded
+the firmware, `dect-stubd` took the given slot, the session came up and the bring-up mails went out
+(`radio: up`, registration open); `restart` parked the radio (park mails on the wire 1 ms after
+queueing, 57 mails, 0 gaps, 0 dropped blocks), and the new daemon was up again 1 s later with the
+clock kept. **Not tested yet:** a completed registration.
 
 ## 3. Questions
 ## 3. Questions sent to the clean room
