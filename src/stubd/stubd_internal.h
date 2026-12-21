@@ -609,16 +609,6 @@ struct stubd {
 	int         uak_0688;		/* 06.88: UAK table at 0x067F */
 	uint8_t     tx_idle;		/* filler for unmapped slots (-a txidle) */
 	uint8_t     tx_voice_idle;	/* filler for the voice lanes */
-	/*
-	 * The DCX81's PCM framing sync on the bus [CR 4050/A-0014 §2]: from
-	 * 0x0250 until the STUB's 0x0252 {slot}, the slot's word carries
-	 * 40-byte frames that start with 0x5A, the rest 0x00. One bit per
-	 * PCM slot; the slot's word is the slot number (the 4050's mapping
-	 * is unknown, A-0014 §5). Bytes go first-byte-low as on the control
-	 * slot, or the other way with -a syncswap.
-	 */
-	uint16_t    vsync_mask;
-	uint8_t     vsync_pos[16];
 	uint32_t    tx_blocks;
 	uint8_t    *tx_tmpl;		/* tx_templates(): two idle frames */
 	/*
@@ -876,21 +866,15 @@ struct stubd {
 		int      bind_first;
 		/*
 		 * dcx81: the DCX81 STUB's audio mails [CR 4050/A-0012,
-		 * A-0013]. 0x0250 {slot, 0x5A} goes first, the framing sync. The
-		 * 0x0230 master byte is the wideband flag (1 for a G.722
+		 * A-0013]. The 0x0230 master byte is the wideband flag (1 for a G.722
 		 * call), no 0x022D follows the bind (on the DCX81 it is a
 		 * mute-mode mail, never part of the connect), and 0x0233
 		 * carries the link alone. Set by the 4050's board profile.
 		 */
 		int      dcx81;
-		int      sync_swap;	/* syncswap: 0x5A in a word's high byte */
-		/* syncwords=MASK: the sync frames on these TDM words instead */
-		uint16_t sync_words;
 		/* unmute=N: 0x022D {link, N} once the path is on (mute mode) */
 		uint8_t  unmute;
 		int      unmute_set;
-		/* nosync: no 0x0250 and no sync frames (an unframed session) */
-		int      no_sync;
 		/*
 		 * nocallstatus: no <<CALL-INFORMATION>> call status in our
 		 * answers to a handset's call. By default CONNECT carries
@@ -1058,7 +1042,6 @@ struct stubd {
 		unsigned seq_idx;
 		uint8_t  remode_handle;	/* handle the call bound on; 0 is valid */
 		uint64_t bind_ms;	/* when 0x0230 went out, for the fallback */
-		uint64_t sync_ms;	/* when the DCX81's 0x0250 went out */
 		uint64_t status_ms;	/* when the last 0xF624 poll went out */
 		uint16_t counter[11];	/* previous 0xF625 counters, for deltas */
 		uint16_t frames_last;	/* previous [36..37], for wrap detection */

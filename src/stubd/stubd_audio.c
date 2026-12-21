@@ -383,30 +383,6 @@ static void lane0_play(struct stubd *s, uint8_t *out, const uint8_t *in)
  * §2 Q1 describes ("refills occur per buffer, not per individual 8-kHz
  * frame").
  */
-/*
- * One frame of the DCX81's sync pattern on each slot still waiting for its
- * 0x0252 (struct stubd, vsync_mask): byte 0 of every 40-byte frame 0x5A,
- * the rest 0x00, two bytes a TDM frame [CR 4050/A-0014 §2].
- */
-static void vsync_frame(struct stubd *s, uint8_t *fr)
-{
-	unsigned int n;
-	/* syncwords= sweeps the words while any slot waits */
-	uint16_t words = s->audio.sync_words ? s->audio.sync_words
-					     : s->vsync_mask;
-
-	for (n = 0; n < 16u && n < s->slots; n++) {
-		uint8_t *wp = fr + n * 2u;
-
-		if (!(words & (1u << n)) || n == (unsigned int)s->tx_slot)
-			continue;
-		wp[0] = wp[1] = 0x00u;
-		if (!s->vsync_pos[n])
-			wp[s->audio.sync_swap ? 1 : 0] = 0x5Au;
-		s->vsync_pos[n] = (uint8_t)((s->vsync_pos[n] + 2u) % 40u);
-	}
-}
-
 void tx_block(struct stubd *s, unsigned int fpb, uint8_t *frames,
 		     const uint8_t *rx)
 {
@@ -473,8 +449,6 @@ void tx_block(struct stubd *s, unsigned int fpb, uint8_t *frames,
 			break;
 		}
 		xlane_tx(s, fr, rx, f);
-		if (s->vsync_mask)
-			vsync_frame(s, fr);
 		if (s->cell_mode)
 			cell_media_tx(s, fr, in);
 		if (ql >= 2u) {

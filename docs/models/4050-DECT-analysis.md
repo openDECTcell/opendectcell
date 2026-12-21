@@ -1,6 +1,6 @@
 # FRITZ!Box 4050: DECT hardware and port plan
 
-Status: **draft port: the base beacons and a handset registers; internal and SIP calls carry speech (G.722)** (2026-12-21, §2k, §2l). This document holds only facts from public
+Status: **first version: handsets register; internal calls and SIP calls in and out carry speech (G.722); narrowband handsets and three calls at once not tested** (2026-12-21, §2k, §2l). This document holds only facts from public
 sources (OpenWrt) and the questions sent to the clean room. Chip facts arrive as `[CR 4050/A-NNNN]`
 answers and are added here in our own words when they come.
 
@@ -489,6 +489,12 @@ drops 0x0000/0xFEFE/0xFFFF octet pairs. With `-a dcx81` the uplink is now taken 
 frame of each two-frame word once locked). The second call, 50 s near the box (-45 to -80 dBm):
 2521 frames up, 2514 down, 0 underruns, 0 dropped; the owner heard it **better**.
 
+**Later the same day:** incoming SIP calls and SIP from the second handset (once its Line 1 was
+set in LuCI) worked as well. The sync experiments were then removed from `dect-stubd`: no 0x0250
+is sent, no 0x5A frames, and the keys `syncswap`, `syncwords` and `nosync` are gone; the board
+profile is `audio_opts=dcx81,voiceidle=0x00,toneword=1,lane2=2:2,unmute=0`. The 0x0250/0x0252
+facts stay above for a framed session type, should one turn up.
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -530,7 +536,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | P1 | Firmware uploads and the chip answers (start handshake completes) (**upload passed** 2026-12-16; chip answers only once LPASS drives the clock, see P2) | Q-0002/0003/0004 |
 | P2 | LPASS drives FS/CLK as master; then mails visible on the host-chip bus (**passed** 2026-12-16: valid 0xAA mails in RX slot 0, §2f) | Q-0005/0006/0010/0011, new kernel transport |
 | P3 | Mail set confirmed compatible, or the gap documented in an issue (contact and status mails match the 441 set, §2g; `dect-stubd` holds the link on `/dev/dect0`, §2h; radio bring-up and park not yet tried) | Q-0007 |
-| P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) (radio bring-up and park mails accepted 2026-12-16, beacon not verified, §2i) | P1-P3 |
+| P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) (**passed for one box** 2026-12-21: two handsets register; internal calls and SIP calls in and out carry G.722 speech, §2k-§2l. Open: narrowband handsets, three calls at once) | P1-P3 |
 
 Decision point after P0: if the DCX81 firmware does **not** speak the 441 mail protocol, the port
 needs a second chip-interface layer in `dect-stubd`; that has to be agreed with the maintainers
@@ -538,5 +544,5 @@ before any code is written.
 
 ## 6. Hardware tests
 
-All on the owner's box (OpenWrt at `10.10.0.157`), run by the owner from test cards. The radio
+All on the owner's FRITZ!Box 4050 (OpenWrt, qualcommax/ipq50xx), run by the owner from test cards. The radio
 stays parked unless a test explicitly agrees to transmit (AGENTS.md §6).

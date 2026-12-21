@@ -21,32 +21,10 @@ static int ic_start(struct stubd *s, int side, uint64_t now);
  * than as a fixed third mail [CR A-0029 §2, A-0030 §2 Q6].
  */
 /*
- * The DCX81's PCM framing sync for a voice slot: 0x0250 {slot, 0x5A}, which
- * stock's audio driver sends when it opens a call's slot [CR 4050/A-0013
- * §4a]. Its order against 0x0251/0x0230 is not fixed there; we send it
- * first. The STUB's confirm is not identified, so the mails of the next two
- * seconds are logged (handle_reg_mail()).
- */
-static void send_pcm_sync(struct stubd *s, uint16_t mask)
-{
-	uint8_t p[2] = { 0u, 0x5Au };
-
-	while (p[0] < 15u && !(mask & (1u << p[0])))
-		p[0]++;
-	chip_mail(s, 0x0250u, p, sizeof(p));
-	s->reg.sync_ms = mono_ms();
-	if (p[0] < 16u) {
-		if (!s->vsync_mask)	/* a fresh sync: every word from 0 */
-			memset(s->vsync_pos, 0, sizeof(s->vsync_pos));
-		s->vsync_mask = (uint16_t)(s->vsync_mask | (1u << p[0]));
-	}
-	printf("call: PCM framing sync: 0x0250 {%02x 5a}\n", p[0]);
-}
-
-/*
  * -a unmute=N: 0x022D {link, N}, the DCX81's mute-mode mail [CR 4050/A-0012
- * §1], once the path is on. Which mode stock sets at call setup is unknown;
- * this is for trying one.
+ * §1], once the path is on. Without it the STUB puts no speech on the bus;
+ * the 4050 carries speech with unmute=0 (model doc §2l). No 0x0250 framing
+ * sync is sent: a handset call is an unframed stream [CR 4050/A-0014].
  */
 static void dcx81_unmute(struct stubd *s, uint8_t handle)
 {
@@ -70,8 +48,6 @@ static void send_audio_bind(struct stubd *s, uint8_t handle)
 	/* the DCX81: byte 4 is the wideband flag [CR 4050/A-0012 §1b] */
 	uint8_t mode = a->dcx81 ? (uint8_t)(wb ? 1u : 0u) : a->mode;
 
-	if (a->dcx81 && !a->no_sync)
-		send_pcm_sync(s, a->mask);
 	/* selector valid 1..6 [CR A-CodecModes-3]; the STUB stores gain << 8 */
 	dect_base_audio_param(&s->base, handle, a->sel, a->gain);
 	chip_assign(s, handle, flags, a->mask, mode, codec);
@@ -93,8 +69,6 @@ static void send_audio_bind(struct stubd *s, uint8_t handle)
  */
 void send_audio_disconnect(struct stubd *s, uint8_t handle)
 {
-	if (s->audio.dcx81)
-		s->vsync_mask = 0;	/* the call's sync ends with it */
 	if (s->audio.dcx81)	/* {link} alone [CR 4050/A-0012 §7] */
 		chip_mail(s, 0x0233u, &handle, 1);
 	else
@@ -596,8 +570,6 @@ static void xlane_bind(struct stubd *s, struct side_link *sl, int i)
 	sl->bl->lane = i;
 	mask = (uint16_t)(1u << x->channel);
 
-	if (a->dcx81 && !a->no_sync)
-		send_pcm_sync(s, mask);
 	dect_base_audio_param(&s->base, x->handle, x->channel /* selector */,
 			      a->gain);
 	flags = (uint8_t)((a->flags & 0xB0u) | (1u << (x->channel - 1u)) |
