@@ -1,6 +1,6 @@
 # FRITZ!Box 4050: DECT hardware and port plan
 
-Status: **draft port: the base beacons and a handset registers; calls stop the chip at the audio connect** (2026-12-21, §2k). This document holds only facts from public
+Status: **draft port: the base beacons and a handset registers; calls stop the chip at the audio bind (0x0251 + 0x0230)** (2026-12-21, §2k, §2l). This document holds only facts from public
 sources (OpenWrt) and the questions sent to the clean room. Chip facts arrive as `[CR 4050/A-NNNN]`
 answers and are added here in our own words when they come.
 
@@ -378,6 +378,22 @@ counts as on at the 0x0242, or after 500 ms without one), and 0x0233 carries the
 mask stays 0x0002 (PCM slot 1). Untested on the box: it needs a call, with the radio on.
 Whether the 0x022D caused the silence is an *assumption*; the record does not say what silences a
 STUB.
+
+**Test call with `-a dcx81` (2026-12-21 12:01, radio on, agreed with the owner).** The handset's
+call went as in §2k up to the bind (authentication, cipher key, "link 1 ciphered", codec G.722).
+Then the daemon sent 0x0251 (sel 1, gain 0x2B) and `0x0230 {link, 41, 02 00, 01, 00}`, no 0x022D.
+No 0x0242 came, and **the STUB fell silent again** from that moment: the C-plane link failed 8 s
+later (LAPC, no acknowledgement), 189 contacts went unanswered (session: contacts 195, answers 6,
+deaths 1), while the PCM ran without a fault (143119 blocks, 0 dropped, 0 errors; rx 0 checksum or
+framing errors). So **0x022D was not the cause**: the silence follows 0x0251 + 0x0230 itself.
+
+The park protection worked at the stop: "PARK NOT CONFIRMED -- the chip has answered nothing for
+447385 ms", no `parked` record, and the service's stop held the chip in reset (GPIO 44 low).
+
+Open: what in 0x0251/0x0230 the DCX81 does not take. Candidates: the channel byte for a wideband
+call (0x41, ADPCM channel 1 with bit 6, against the wideband channels 7-9 of A-4050-0009), the slot
+mask 0x0002 (the usable mask on the 4050 is unknown, and a voice slot that lands on the control
+slot's TDM position would cut the control channel), and the extra byte.
 
 ## 3. Questions sent to the clean room
 
