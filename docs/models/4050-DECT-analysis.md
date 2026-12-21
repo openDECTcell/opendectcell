@@ -1,6 +1,6 @@
 # FRITZ!Box 4050: DECT hardware and port plan
 
-Status: **draft port: the base beacons and a handset registers; calls stop the chip at the audio bind (0x0251 + 0x0230)** (2026-12-21, §2k, §2l). This document holds only facts from public
+Status: **draft port: the base beacons and a handset registers; calls connect and stay up; speech not yet checked** (2026-12-21, §2k, §2l). This document holds only facts from public
 sources (OpenWrt) and the questions sent to the clean room. Chip facts arrive as `[CR 4050/A-NNNN]`
 answers and are added here in our own words when they come.
 
@@ -422,6 +422,22 @@ deaths 1; PCM and control channel without a fault). The park protection held the
 So 0x0250 alone does not keep the STUB alive. Not yet ruled out: what the daemon puts on the voice
 slots once the path counts as on (stock sends 0x5A filler on a slot until the sync is confirmed,
 A-4050-0013 §4a), and the TDM position of each PCM slot.
+
+**The cause: 0xFF on the voice slots (2026-12-21 14:43, internal call, radio on).** Once a call is
+bound, `dect-stubd` switches every non-control slot from the idle filler (`pcm_txidle`, 0x00 on the
+4050) to the voice filler (`voiceidle`, default 0xFF), so the STUB saw 0xFFFF in every voice slot at
+the moment of the bind. With `voiceidle=0x00` added to the board's `audio_opts` the same internal call
+(0x0250, 0x0251, 0x0230 for both legs, no 0x022D) went through:
+
+- the STUB answered both 0x0230 with **0x0242** (`{link, channel byte, ...}`: 0x42 for the called
+  leg, 0x41 for the caller), followed by 0xF625 (45 bytes) and a series of 0x0243 `{link, 29}`;
+- it kept answering: its periodic reports, the connection status every 8 s (call up 26 s, RSSI and
+  error counters normal), the handset's hang-up with a normal release, 0x0233 for both legs;
+- no confirm for 0x0250 was seen beyond these (the 0x0242 may be it; not settled).
+
+A first start at 14:36 with this setting received nothing from the bus at all (rx blocks 0, no mail;
+the chip had been held in reset by the stop before); the owner's restart at 14:40 came up normally.
+Not yet checked: whether speech is heard, and an external call over SIP.
 
 ## 3. Questions sent to the clean room
 
