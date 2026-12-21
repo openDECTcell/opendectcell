@@ -348,10 +348,37 @@ clock kept.
 
 Since then `dect-stubd` writes `parked` for a build it cannot read back only while the session is
 up (the chip still answering); otherwise it logs "PARK NOT CONFIRMED" and the stop holds the chip in
-reset. Not exercised on the box yet (it needs a silent chip). Open: the DCX81's audio assignment
-and voice slots, asked as Q-4050-0012.
+reset. Not exercised on the box yet (it needs a silent chip). The DCX81's audio mails: §2l.
 
-## 3. Questions
+## 2l. The DCX81's audio mails (2026-12-21, from A-4050-0012)
+
+What the stock host sends to connect a call's audio [CR 4050/A-0012]:
+
+- **0x0251** `{link, selector, gain}`, then **0x0230** `{link, channel byte, slot mask LE16,
+  wideband flag, extra}` at once, without waiting. The chip answers with **0x0242**
+  `{link, channel, mask}`, which the host does not wait for.
+- **0x022D is not part of the connect** on the DCX81: it sets a mute mode `{link, mode}`, 0x80 during a
+  codec change.
+- Ending a call: **0x0233** `{link}`, one parameter byte.
+- Voice slots: each call takes the lowest free bit of a usable mask the stock telephony core hands
+  over at run time; its value on the 4050, the TDM position of each PCM slot and the byte order of a
+  sample are unknown.
+
+Compared with what `dect-stubd` sent in the call of §2k (`0x0230 {link, 41, 02 00, 00, 00}`: the
+question Q-4050-0012 misquoted it as five bytes; the log line leaves out the link):
+
+- the 0x0230 layout matches; the wideband flag was 0 for a wideband call (channel byte 0x41);
+- the daemon then sent **0x022D `{link, 00}`**, a mute-mode mail stock never sends at connect, and
+  the STUB fell silent from there;
+- the release sent 0x0233 `{link, 01}`, one byte more than stock.
+
+So the 4050's board profile now sets `audio_opts=dcx81` (`dect-stubd -a dcx81`, used by no other
+board): 0x0230's byte 4 is the wideband flag (1 for a G.722 call), no 0x022D after the bind (the path
+counts as on at the 0x0242, or after 500 ms without one), and 0x0233 carries the link alone. The slot
+mask stays 0x0002 (PCM slot 1). Untested on the box: it needs a call, with the radio on.
+Whether the 0x022D caused the silence is an *assumption*; the record does not say what silences a
+STUB.
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -369,7 +396,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | Q-4050-0009 | Speech path and codec |
 | Q-4050-0010 | What starts the TDM clock after loading |
 | Q-4050-0011 | LPASS PCM bring-up at register level |
-| Q-4050-0012 | Audio channel mails and voice slots on the DCX81 (after the silent STUB of §2k) |
+| Q-4050-0012 | Audio channel mails and voice slots on the DCX81 (after the silent STUB of §2k) (answered, §2l) |
 
 ## 4. What the port touches (per AGENTS.md §1b)
 
@@ -380,7 +407,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | `dect-fwload` | The DCX81 start handshake in `src/fwload/loader.c`, chosen by family, so `441` uploads stay byte-identical | **yes**: needs a test that the 441 path is unchanged |
 | `tools/dect-fw-extract.py` | Read the 4050 image format, know its firmware hashes | yes (additive) |
 | Packaging | `TARGET_qualcommax_ipq50xx` in `openwrt/net/opendectcell/Makefile`, new kmod package (**done** 2026-12-16, installed on the box, §2j) | yes (additive) |
-| `dect-stubd` | Only if framing differs (Q-0006); a board key, never a build flag | yes |
+| `dect-stubd` | Only if framing differs (Q-0006); a board key, never a build flag. Done: `-T`/`-R` from `pcm_ctrl_slot`; the park record only while the STUB answers (all boards, only when a chip went silent); `-a dcx81` for the audio mails (§2l, set by `audio_opts`, 4050 only) | yes |
 | `libopendectcell` | **Not touched.** If the mail set differs (Q-0007), open an issue with the evidence | yes |
 
 ## 5. Gates for this port

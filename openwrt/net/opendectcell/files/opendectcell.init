@@ -756,10 +756,11 @@ start_service() {
 	uci_get stores stores '/etc/opendectcell-sub.*' 'A-Za-z0-9/._*-'
 	# The audio bind (TDM slot mask 0x0002, narrowband bind byte 3) and
 	# the 8 s connection-status poll that Status > DECT's radio figures
-	# come from: the daemon has no defaults for them. The user's options
-	# follow, so a key set there again wins (the daemon takes the last).
+	# come from: the daemon has no defaults for them. The board profile's
+	# audio_opts (the 4050: dcx81) come next, then the user's options, so a
+	# key set there again wins (the daemon takes the last).
 	config_get options main options ''
-	options="mask=0x0002,codec=3,status=8000${options:+,$options}"
+	options="mask=0x0002,codec=3,status=8000${audio_opts:+,$audio_opts}${options:+,$options}"
 	# the bridge sockets belong to baresip's group, when it is not root
 	SIP_USER=$(sip_runas)
 	[ -n "$SIP_USER" ] && options="$options,sockgroup=$SIP_USER"

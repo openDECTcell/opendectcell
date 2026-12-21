@@ -857,6 +857,14 @@ struct stubd {
 		unsigned alert_ms;
 		int      bind_first;
 		/*
+		 * dcx81: the DCX81 STUB's audio mails [CR 4050/A-0012]. The
+		 * 0x0230 master byte is the wideband flag (1 for a G.722
+		 * call), no 0x022D follows the bind (on the DCX81 it is a
+		 * mute-mode mail, never part of the connect), and 0x0233
+		 * carries the link alone. Set by the 4050's board profile.
+		 */
+		int      dcx81;
+		/*
 		 * nocallstatus: no <<CALL-INFORMATION>> call status in our
 		 * answers to a handset's call. By default CONNECT carries
 		 * "CS call connect", which TS 102 527-3 §7.4.6.4.3 requires and

@@ -50,4 +50,8 @@ pcm_txidle=0x00
 # restart found a late answer in slot 2 (model doc §2k).
 pcm_ctrl_slot=0
 
+# The DCX81 STUB's audio mails [CR 4050/A-0012]: wideband flag in 0x0230,
+# no 0x022D after the bind, 0x0233 with the link only (dect-stubd -a dcx81).
+audio_opts=dcx81
+
 max_calls=3                     # unverified for the DCX81

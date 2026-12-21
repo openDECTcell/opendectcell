@@ -27,13 +27,16 @@ static void send_audio_bind(struct stubd *s, uint8_t handle)
 	int wb = s->reg.call_wideband;
 	uint8_t flags = wb ? (uint8_t)(a->flags | 0x40u) : a->flags;
 	uint8_t codec = wb ? 0u : a->codec;
+	/* the DCX81: byte 4 is the wideband flag [CR 4050/A-0012 §1b] */
+	uint8_t mode = a->dcx81 ? (uint8_t)(wb ? 1u : 0u) : a->mode;
 
 	/* selector valid 1..6 [CR A-CodecModes-3]; the STUB stores gain << 8 */
 	dect_base_audio_param(&s->base, handle, a->sel, a->gain);
-	chip_assign(s, handle, flags, a->mask, a->mode, codec);
+	chip_assign(s, handle, flags, a->mask, mode, codec);
 	printf("call: audio assign: 0x0251 (sel %u gain 0x%02x), "
-	       "0x0230 {%02x %04x %02x %02x} -- 0x022D waits for 0x0242\n",
-	       a->sel, a->gain, flags, a->mask, a->mode, codec);
+	       "0x0230 {%02x %04x %02x %02x} -- %s\n",
+	       a->sel, a->gain, flags, a->mask, mode, codec,
+	       a->dcx81 ? "DCX81, no 0x022D" : "0x022D waits for 0x0242");
 }
 
 /*
@@ -48,7 +51,10 @@ static void send_audio_bind(struct stubd *s, uint8_t handle)
  */
 void send_audio_disconnect(struct stubd *s, uint8_t handle)
 {
-	dect_base_audio_release(&s->base, handle);
+	if (s->audio.dcx81)	/* {link} alone [CR 4050/A-0012 §7] */
+		chip_mail(s, 0x0233u, &handle, 1);
+	else
+		dect_base_audio_release(&s->base, handle);
 	printf("call: audio disconnected (0x0233 on handle %u)\n", handle);
 }
 
@@ -76,6 +82,11 @@ void send_audio_connect(struct stubd *s, uint8_t handle, uint8_t chan)
 	s->reg.remode_handle = handle;
 	if (a->remode_ms)
 		s->reg.remode_at = mono_ms() + a->remode_ms;
+	if (a->dcx81) {
+		/* stock's connect is 0x0251 + 0x0230 alone [CR 4050/A-0012 §1] */
+		printf("call: audio on, channel %u (DCX81: no 0x022D)\n", chan);
+		return;
+	}
 	dect_base_audio_path(&s->base, handle);	/* AUDIO_PATH_ON_OFF */
 	printf("call: audio connect: 0x022D on channel %u\n", chan);
 }
@@ -527,7 +538,7 @@ static void xlane_bind(struct stubd *s, struct side_link *sl, int i)
 {
 	struct xlane *x = &s->xl[i];
 	const struct audio_cfg *a = &s->audio;
-	uint8_t flags, codec;
+	uint8_t flags, codec, mode;
 	uint16_t mask;
 
 	memset(x, 0, sizeof(*x));
@@ -545,11 +556,12 @@ static void xlane_bind(struct stubd *s, struct side_link *sl, int i)
 	flags = (uint8_t)((a->flags & 0xB0u) | (1u << (x->channel - 1u)) |
 			  (x->wideband ? 0x40u : 0u));
 	codec = x->wideband ? 0u : a->codec;
-	chip_assign(s, x->handle, flags, mask, a->mode, codec);
+	mode = a->dcx81 ? (uint8_t)(x->wideband ? 1u : 0u) : a->mode;
+	chip_assign(s, x->handle, flags, mask, mode, codec);
 	printf("side: second call on handle %u: lane %d, channel %u, TDM word "
 	       "%u, %s -- 0x0230 {%02x %04x %02x %02x}\n", x->handle, i,
 	       x->channel, x->word, x->wideband ? "wideband" : "narrowband",
-	       flags, mask, a->mode, codec);
+	       flags, mask, mode, codec);
 }
 
 void xlane_connect(struct stubd *s, struct xlane *x)
@@ -557,6 +569,11 @@ void xlane_connect(struct stubd *s, struct xlane *x)
 	if (x->connected)
 		return;
 	x->connected = 1;
+	if (s->audio.dcx81) {
+		printf("side: audio on, handle %u (DCX81: no 0x022D)\n",
+		       x->handle);
+		return;
+	}
 	dect_base_audio_path(&s->base, x->handle);
 	printf("side: audio connect: 0x022D on handle %u (channel %u)\n",
 	       x->handle, x->channel);

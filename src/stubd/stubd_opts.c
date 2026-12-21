@@ -189,6 +189,8 @@ int parse_audio(struct audio_cfg *a, const char *spec)
 			a->alert_ms = (unsigned)v;
 		else if (!eq && klen == 9 && !memcmp(key, "bindfirst", 9))
 			a->bind_first = 1;
+		else if (!eq && klen == 5 && !memcmp(key, "dcx81", 5))
+			a->dcx81 = 1;
 		else if (!eq && klen == 3 && !memcmp(key, "nlr", 3))
 			a->nlr = 1;
 		else if (!eq && klen == 5 && !memcmp(key, "nonlr", 5))
@@ -597,6 +599,8 @@ void usage(void)
 		"           allcallstatus call status to every handset, not only to\n"
 		"           those reporting NG-DECT Part 3 (the default since API 34)\n"
 		"           alertms=N    ALERTING after CALL-PROC, CONNECT N ms later\n"
+		"           dcx81        the DCX81 STUB's audio mails: wideband flag in\n"
+		"                        0x0230, no 0x022D, 0x0233 with the link only\n"
 		"           bindfirst    bind the audio after CALL-PROC, CONNECT once\n"
 		"           it is up (EN 300 175-5 9.3.1.8)\n"
 		"           nooverlap    CONNECT a handset's call at once instead of\n"

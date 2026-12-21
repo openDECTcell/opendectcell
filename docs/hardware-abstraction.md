@@ -86,6 +86,7 @@ for the model but **read by nothing yet**; some are in no profile file yet.
 | `pcm_slots` | 16-bit slots per frame (`-c`); empty: the module's default. The 7362 SL: `8` (mode 0x101, [CR 7362SL/A-0004]) | `36` (mode 0x119, *observed* 2026-10-28) |
 | `pcm_txidle` | Transmit filler byte of every slot but the control slot (`-a txidle=`), also in the control-slot search; empty: 0xFF. The 4050: `0x00`, its STUB stays silent while its loop-back slot reads 0xFFFF ([models/4050-DECT-analysis.md](models/4050-DECT-analysis.md) §2g) | (empty) |
 | `pcm_ctrl_slot` | Control slot, the same index both ways (`-T`/`-R`): `dect-stubd` skips its search. Empty: the search. The 4050: `0` ([models/4050-DECT-analysis.md](models/4050-DECT-analysis.md) §2k) | (empty) |
+| `audio_opts` | `-a` keys put before the user's options (`option options`), for a STUB whose audio mails differ. The 4050: `dcx81` ([models/4050-DECT-analysis.md](models/4050-DECT-analysis.md) §2l) | (empty) |
 | `pcm_words_per_frame`, `pcm_voice_slots` | Frame layout | 36 lanes (`pcm_slots`); control lane found by probing, every run elsewhere (no frame sync); speech of call *n* in control lane + *n*, same lane both ways [CR A-0015], set by the daemon (2026-10-29, `d1d2c8f`) |
 | `strap` | `0`: the uploader leaves the chip's boot strap alone (`dect-fwload --no-strap`) | `0` |
 | `led_path` | The DECT LED's brightness file, driven by `dect-stubd` | `/sys/class/leds/green:dect/brightness` |
