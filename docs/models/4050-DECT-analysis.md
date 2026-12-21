@@ -1,6 +1,6 @@
 # FRITZ!Box 4050: DECT hardware and port plan
 
-Status: **draft port: the base beacons and a handset registers; calls connect and stay up; speech not yet checked** (2026-12-21, §2k, §2l). This document holds only facts from public
+Status: **draft port: the base beacons and a handset registers; calls connect and stay up; no speech yet (the STUB puts none on the bus)** (2026-12-21, §2k, §2l). This document holds only facts from public
 sources (OpenWrt) and the questions sent to the clean room. Chip facts arrive as `[CR 4050/A-NNNN]`
 answers and are added here in our own words when they come.
 
@@ -439,6 +439,17 @@ A first start at 14:36 with this setting received nothing from the bus at all (r
 the chip had been held in reset by the stop before); the owner's restart at 14:40 came up normally.
 Not yet checked: whether speech is heard, and an external call over SIP.
 
+**No speech on the bus (2026-12-21 14:50, internal call with capture, radio on).** Speech was silent
+in both handsets. Two reasons, the second the open one:
+
+- the main call's speech word is `toneword`, default 0, which on the 4050 is the control slot, so
+  `dect-stubd` sends nothing for that leg; the side leg uses word 3 (the 7520's value);
+- an RX capture of all 8 slots over 45 s of the call, both people talking (`-w`, only on the box for
+  this run): slots 1-3 constant 0xFEFE, slot 4 small noise 0x01DC-0x0207 as on the idle bus, slot 5
+  0x4008, slots 6-7 0. **The STUB puts no speech on any slot.** The STUB's answers were as at 14:43
+  (0x0242 for both legs, 0x0243 `{link, 29}`). What the voice slots carry and what the STUB waits for
+  (the 0x0250 sync on the bus, A-4050-0013 §4a) is asked as Q-4050-0014.
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -458,6 +469,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | Q-4050-0011 | LPASS PCM bring-up at register level |
 | Q-4050-0012 | Audio channel mails and voice slots on the DCX81 (after the silent STUB of §2k) (answered, §2l) |
 | Q-4050-0013 | The values in 0x0230, the usable slot mask, PCM to TDM slot, voice set-up before the bind (§2l) (answered) |
+| Q-4050-0014 | What the voice slots carry, the 0x0250 sync on the bus, its confirm, PCM slot to TDM word (§2l) |
 
 ## 4. What the port touches (per AGENTS.md §1b)
 
