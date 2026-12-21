@@ -54,8 +54,10 @@ pcm_ctrl_slot=0
 # no 0x022D after the bind, 0x0233 with the link only (dect-stubd -a dcx81).
 # voiceidle=0x00: the voice slots idle at 0x00 during a call, as pcm_txidle;
 # with the default 0xFF the STUB fell silent at every bind (model doc §2l).
-# toneword=1, lane2=2:2: the speech of PCM slot n on TDM word n (mask 0x0002 and
-# 0x0004), an assumption: the 4050's slot table is unknown [CR 4050/A-0014 §5].
-audio_opts=dcx81,voiceidle=0x00,toneword=1,lane2=2:2
+# toneword=1, lane2=2:2: PCM slot n is TDM word n (mask 0x0002 on word 1, 0x0004
+# on word 2), measured 2026-12-21. unmute=0: 0x022D {link, 00} once the path is
+# on, without it the STUB sends no speech. nosync: no 0x0250 and no 0x5A frames,
+# a handset call is an unframed G.722 stream that is never confirmed (§2l).
+audio_opts=dcx81,voiceidle=0x00,toneword=1,lane2=2:2,unmute=0,nosync
 
 max_calls=3                     # unverified for the DCX81

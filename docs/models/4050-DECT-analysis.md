@@ -1,6 +1,6 @@
 # FRITZ!Box 4050: DECT hardware and port plan
 
-Status: **draft port: the base beacons and a handset registers; calls connect and stay up; no speech yet (the STUB puts none on the bus)** (2026-12-21, §2k, §2l). This document holds only facts from public
+Status: **draft port: the base beacons and a handset registers; internal calls carry speech both ways; SIP calls not yet tested** (2026-12-21, §2k, §2l). This document holds only facts from public
 sources (OpenWrt) and the questions sent to the clean room. Chip facts arrive as `[CR 4050/A-NNNN]`
 answers and are added here in our own words when they come.
 
@@ -464,6 +464,21 @@ whole call and no speech was sent or heard. Open: whether PCM slot n is TDM word
 call uses a framed session at all (the unframed type needs no sync, A-4050-0014 §2), and whether the
 STUB's speech output starts muted (0x022D sets a mute mode, A-4050-0012 §1; the mode stock sends at call
 setup is unknown).
+
+**Speech (2026-12-21 15:22-15:31, internal calls, radio on, agreed with the owner).** Two changes
+brought it:
+
+- `unmute=0`: after the bind, 0x022D `{link, 00}` for each leg (the mute-mode mail of A-4050-0012).
+  Right after it, RX words 1 and 2 changed about 4000 times a second, the rate of G.722 at 64 kbit/s
+  with two octets a word held for two frames: **PCM slot n is TDM word n** (mask 0x0002 on word 1 for
+  the caller, 0x0004 on word 2 for the called leg). Without it the STUB sends no speech.
+- `nosync`: no 0x0250 and no 0x5A frames. The STUB never confirmed the sync (no 0x0252 with the
+  frames on all seven words either), and the frames overwrote the speech; a handset call is the
+  unframed stream of A-4050-0014.
+
+With `audio_opts=dcx81,voiceidle=0x00,toneword=1,lane2=2:2,unmute=0,nosync` an internal call
+DECT 2 → DECT 1 carried **speech both ways, heard by the owner**. Not yet tested: an external call
+over SIP, narrowband handsets, three calls.
 
 ## 3. Questions sent to the clean room
 

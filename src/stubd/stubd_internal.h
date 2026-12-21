@@ -876,6 +876,13 @@ struct stubd {
 		 */
 		int      dcx81;
 		int      sync_swap;	/* syncswap: 0x5A in a word's high byte */
+		/* syncwords=MASK: the sync frames on these TDM words instead */
+		uint16_t sync_words;
+		/* unmute=N: 0x022D {link, N} once the path is on (mute mode) */
+		uint8_t  unmute;
+		int      unmute_set;
+		/* nosync: no 0x0250 and no sync frames (an unframed session) */
+		int      no_sync;
 		/*
 		 * nocallstatus: no <<CALL-INFORMATION>> call status in our
 		 * answers to a handset's call. By default CONNECT carries

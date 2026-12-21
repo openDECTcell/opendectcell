@@ -36,10 +36,28 @@ static void send_pcm_sync(struct stubd *s, uint16_t mask)
 	chip_mail(s, 0x0250u, p, sizeof(p));
 	s->reg.sync_ms = mono_ms();
 	if (p[0] < 16u) {
+		if (!s->vsync_mask)	/* a fresh sync: every word from 0 */
+			memset(s->vsync_pos, 0, sizeof(s->vsync_pos));
 		s->vsync_mask = (uint16_t)(s->vsync_mask | (1u << p[0]));
-		s->vsync_pos[p[0]] = 0;
 	}
 	printf("call: PCM framing sync: 0x0250 {%02x 5a}\n", p[0]);
+}
+
+/*
+ * -a unmute=N: 0x022D {link, N}, the DCX81's mute-mode mail [CR 4050/A-0012
+ * §1], once the path is on. Which mode stock sets at call setup is unknown;
+ * this is for trying one.
+ */
+static void dcx81_unmute(struct stubd *s, uint8_t handle)
+{
+	uint8_t p[2];
+
+	if (!s->audio.unmute_set)
+		return;
+	p[0] = handle;
+	p[1] = s->audio.unmute;
+	chip_mail(s, 0x022Du, p, sizeof(p));
+	printf("call: mute mode 0x022D {%02x %02x}\n", p[0], p[1]);
 }
 
 static void send_audio_bind(struct stubd *s, uint8_t handle)
@@ -52,7 +70,7 @@ static void send_audio_bind(struct stubd *s, uint8_t handle)
 	/* the DCX81: byte 4 is the wideband flag [CR 4050/A-0012 §1b] */
 	uint8_t mode = a->dcx81 ? (uint8_t)(wb ? 1u : 0u) : a->mode;
 
-	if (a->dcx81)
+	if (a->dcx81 && !a->no_sync)
 		send_pcm_sync(s, a->mask);
 	/* selector valid 1..6 [CR A-CodecModes-3]; the STUB stores gain << 8 */
 	dect_base_audio_param(&s->base, handle, a->sel, a->gain);
@@ -111,6 +129,7 @@ void send_audio_connect(struct stubd *s, uint8_t handle, uint8_t chan)
 	if (a->dcx81) {
 		/* stock's connect is 0x0251 + 0x0230 alone [CR 4050/A-0012 §1] */
 		printf("call: audio on, channel %u (DCX81: no 0x022D)\n", chan);
+		dcx81_unmute(s, handle);
 		return;
 	}
 	dect_base_audio_path(&s->base, handle);	/* AUDIO_PATH_ON_OFF */
@@ -577,7 +596,7 @@ static void xlane_bind(struct stubd *s, struct side_link *sl, int i)
 	sl->bl->lane = i;
 	mask = (uint16_t)(1u << x->channel);
 
-	if (a->dcx81)
+	if (a->dcx81 && !a->no_sync)
 		send_pcm_sync(s, mask);
 	dect_base_audio_param(&s->base, x->handle, x->channel /* selector */,
 			      a->gain);
@@ -600,6 +619,7 @@ void xlane_connect(struct stubd *s, struct xlane *x)
 	if (s->audio.dcx81) {
 		printf("side: audio on, handle %u (DCX81: no 0x022D)\n",
 		       x->handle);
+		dcx81_unmute(s, x->handle);
 		return;
 	}
 	dect_base_audio_path(&s->base, x->handle);

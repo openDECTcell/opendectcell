@@ -382,11 +382,14 @@ static void lane0_play(struct stubd *s, uint8_t *out, const uint8_t *in)
 static void vsync_frame(struct stubd *s, uint8_t *fr)
 {
 	unsigned int n;
+	/* syncwords= sweeps the words while any slot waits */
+	uint16_t words = s->audio.sync_words ? s->audio.sync_words
+					     : s->vsync_mask;
 
 	for (n = 0; n < 16u && n < s->slots; n++) {
 		uint8_t *wp = fr + n * 2u;
 
-		if (!(s->vsync_mask & (1u << n)) || n == (unsigned int)s->tx_slot)
+		if (!(words & (1u << n)) || n == (unsigned int)s->tx_slot)
 			continue;
 		wp[0] = wp[1] = 0x00u;
 		if (!s->vsync_pos[n])
