@@ -341,6 +341,14 @@ struct ab_lane {
 	uint32_t rx_prev;
 	unsigned rx_run;
 	int      phase, locked, primed;
+	/*
+	 * upphase (-a dcx81): a wideband uplink taken by phase, the second
+	 * frame of each two-frame word once locked, rather than by two equal
+	 * live frames. The equality rule merges repeated words and drops
+	 * 0x0000/0xFEFE/0xFFFF octet pairs; on the 4050 it lost about a
+	 * quarter of the uplink.
+	 */
+	int      up_phase, rx_ph;
 	uint32_t underruns, dropped, frames_up, frames_down;
 	/*
 	 * How loud each direction was, for the log at the end of a call: the frames that carried signal

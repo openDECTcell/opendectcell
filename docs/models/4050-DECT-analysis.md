@@ -1,6 +1,6 @@
 # FRITZ!Box 4050: DECT hardware and port plan
 
-Status: **draft port: the base beacons and a handset registers; internal calls carry speech both ways; SIP calls not yet tested** (2026-12-21, §2k, §2l). This document holds only facts from public
+Status: **draft port: the base beacons and a handset registers; internal and SIP calls carry speech (G.722)** (2026-12-21, §2k, §2l). This document holds only facts from public
 sources (OpenWrt) and the questions sent to the clean room. Chip facts arrive as `[CR 4050/A-NNNN]`
 answers and are added here in our own words when they come.
 
@@ -479,6 +479,15 @@ brought it:
 With `audio_opts=dcx81,voiceidle=0x00,toneword=1,lane2=2:2,unmute=0,nosync` an internal call
 DECT 2 → DECT 1 carried **speech both ways, heard by the owner**. Not yet tested: an external call
 over SIP, narrowband handsets, three calls.
+
+**SIP calls (2026-12-21 15:35 and 15:45, DECT 1 over the owner's FreePBX, G.722 end to end).** The
+first call worked but sounded poor: in 24 s only 918 of about 1200 uplink frames (20 ms each) reached
+baresip, a quarter of the handset's speech lost, while the downlink had 464 underruns in about 48 000
+words; the radio was weak (-84 to -88 dBm, a handover). The cause of the loss: the wideband uplink
+took a word only when two frames held the same live value, which merges repeated G.722 words and
+drops 0x0000/0xFEFE/0xFFFF octet pairs. With `-a dcx81` the uplink is now taken by phase (the second
+frame of each two-frame word once locked). The second call, 50 s near the box (-45 to -80 dBm):
+2521 frames up, 2514 down, 0 underruns, 0 dropped; the owner heard it **better**.
 
 ## 3. Questions sent to the clean room
 
