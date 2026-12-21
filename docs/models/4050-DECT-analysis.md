@@ -450,6 +450,21 @@ in both handsets. Two reasons, the second the open one:
   (0x0242 for both legs, 0x0243 `{link, 29}`). What the voice slots carry and what the STUB waits for
   (the 0x0250 sync on the bus, A-4050-0013 §4a) is asked as Q-4050-0014.
 
+**0x5A sync frames on the bus (2026-12-21 15:10 and 15:16, internal calls, radio on).** From
+A-4050-0014: a voice slot carries a byte stream (40-byte frames for the framed session types, raw
+octets with 0xFE fill for the unframed one), and for the framed types the host sends 40-byte frames
+starting with 0x5A, the rest 0x00, from 0x0250 until the STUB's **0x0252 `{slot}`**. `dect-stubd -a
+dcx81` now does that on TDM word n for PCM slot n (an assumption), first byte low as on the control
+slot, or high with `syncswap`; the board profile puts the main call's speech on word 1 (`toneword=1`)
+and the second call's on word 2 (`lane2=2:2`).
+
+Two calls, one in each byte order: both legs got 0x0242, the STUB stayed alive (one call held 59 s,
+and the stop afterwards had the park confirmed), **but no 0x0252 came**, so the sync frames ran for the
+whole call and no speech was sent or heard. Open: whether PCM slot n is TDM word n, whether a handset
+call uses a framed session at all (the unframed type needs no sync, A-4050-0014 §2), and whether the
+STUB's speech output starts muted (0x022D sets a mute mode, A-4050-0012 §1; the mode stock sends at call
+setup is unknown).
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -469,7 +484,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | Q-4050-0011 | LPASS PCM bring-up at register level |
 | Q-4050-0012 | Audio channel mails and voice slots on the DCX81 (after the silent STUB of §2k) (answered, §2l) |
 | Q-4050-0013 | The values in 0x0230, the usable slot mask, PCM to TDM slot, voice set-up before the bind (§2l) (answered) |
-| Q-4050-0014 | What the voice slots carry, the 0x0250 sync on the bus, its confirm, PCM slot to TDM word (§2l) |
+| Q-4050-0014 | What the voice slots carry, the 0x0250 sync on the bus, its confirm, PCM slot to TDM word (§2l) (answered) |
 
 ## 4. What the port touches (per AGENTS.md §1b)
 
