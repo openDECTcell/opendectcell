@@ -495,6 +495,9 @@ is sent, no 0x5A frames, and the keys `syncswap`, `syncwords` and `nosync` are g
 profile is `audio_opts=dcx81,voiceidle=0x00,toneword=1,lane2=2:2,unmute=0`. The 0x0250/0x0252
 facts stay above for a framed session type, should one turn up.
 
+The cleaned build (17:08) passed an internal call and a short SIP call (about 7 s: 342 frames up,
+332 down, 96 downlink underruns in the first seconds, 0 dropped); the owner heard both as OK.
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
