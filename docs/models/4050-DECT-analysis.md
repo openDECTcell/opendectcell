@@ -1,6 +1,6 @@
 # FRITZ!Box 4050: DECT hardware and port plan
 
-Status: **draft port: the base beacons and a handset reached it, no registration completed yet** (2026-12-21, §2k). This document holds only facts from public
+Status: **draft port: the base beacons and a handset registers; calls stop the chip at the audio connect** (2026-12-21, §2k). This document holds only facts from public
 sources (OpenWrt) and the questions sent to the clean room. Chip facts arrive as `[CR 4050/A-NNNN]`
 answers and are added here in our own words when they come.
 
@@ -331,7 +331,23 @@ Service path, radio on (agreed with the owner, 2026-12-21): `/etc/init.d/opendec
 the firmware, `dect-stubd` took the given slot, the session came up and the bring-up mails went out
 (`radio: up`, registration open); `restart` parked the radio (park mails on the wire 1 ms after
 queueing, 57 mails, 0 gaps, 0 dropped blocks), and the new daemon was up again 1 s later with the
-clock kept. **Not tested yet:** a completed registration.
+clock kept.
+
+**First registration and first call (2026-12-21):**
+
+- the handset registered (DSAA from the PIN, subscription stored in slot 1, TPUI assigned); the
+  service then restarted on its own and the handset came back on the new daemon;
+- the handset placed a call: authentication, cipher key to the chip and "link 1 ciphered"
+  (0x0209) worked; the daemon assigned audio as on the 441 (0x0251 sel 1, 0x0230
+  `{41 0002 00 00}`, then 0x022D on channel 1, no 0x0242 within 500 ms);
+- **from the 0x022D on, the STUB sent no mail at all**: the C-plane link failed 7 s later (LAPC, no
+  acknowledgement), and in the 3 minutes after that 66 contacts went unanswered (session: contacts
+  69, answers 3, deaths 1). The PCM ran on without a fault (52782 blocks, 0 dropped, 0 errors);
+- the park at the stop went to a silent chip, but the daemon still wrote `parked`, so `park_guard`
+  left the chip out of reset. It was put into reset by hand afterwards.
+
+Open: the DCX81's audio assignment and voice slots (a clean-room question), and that `parked`
+should need a chip that is still answering.
 
 ## 3. Questions
 ## 3. Questions sent to the clean room
