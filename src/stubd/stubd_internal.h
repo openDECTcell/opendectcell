@@ -1200,8 +1200,9 @@ struct sub_record {
 /*
  * The park done, for the service's stop (opendectcell.init, park_guard): read
  * back on the chip, or, for a build we cannot read back, the park mails on
- * the wire. Without this file the stop holds the chip in reset: the daemon
- * crashed, was killed, or the chip said the radio is still on.
+ * the wire to a chip that still answers (session up). Without this file the
+ * stop holds the chip in reset: the daemon crashed, was killed, the chip said
+ * the radio is still on, or it had gone silent.
  */
 #define PARK_RECORD		DECT_RUN_DIR "/parked"
 

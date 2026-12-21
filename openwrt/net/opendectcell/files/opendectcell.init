@@ -335,8 +335,8 @@ chip_unhold() {
 # so nothing transmits whatever the daemon left behind: a crash, a kill
 # after term_timeout, a park the chip read back as not done. The daemon
 # writes /var/run/opendectcell/parked when the park is done (read back, or for
-# a STUB build it cannot read back, the park mails on the wire). A chip we
-# did not boot (no stub.second) is left alone.
+# a STUB build it cannot read back, the park mails on the wire to a chip
+# that still answers). A chip we did not boot (no stub.second) is left alone.
 park_guard() {
 	local i=0 n
 	[ -s /var/run/opendectcell/stub.second ] || return 0

@@ -346,8 +346,10 @@ clock kept.
 - the park at the stop went to a silent chip, but the daemon still wrote `parked`, so `park_guard`
   left the chip out of reset. It was put into reset by hand afterwards.
 
-Open: the DCX81's audio assignment and voice slots (a clean-room question), and that `parked`
-should need a chip that is still answering.
+Since then `dect-stubd` writes `parked` for a build it cannot read back only while the session is
+up (the chip still answering); otherwise it logs "PARK NOT CONFIRMED" and the stop holds the chip in
+reset. Not exercised on the box yet (it needs a silent chip). Open: the DCX81's audio assignment
+and voice slots, asked as Q-4050-0012.
 
 ## 3. Questions
 ## 3. Questions sent to the clean room
@@ -367,6 +369,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | Q-4050-0009 | Speech path and codec |
 | Q-4050-0010 | What starts the TDM clock after loading |
 | Q-4050-0011 | LPASS PCM bring-up at register level |
+| Q-4050-0012 | Audio channel mails and voice slots on the DCX81 (after the silent STUB of §2k) |
 
 ## 4. What the port touches (per AGENTS.md §1b)
 
