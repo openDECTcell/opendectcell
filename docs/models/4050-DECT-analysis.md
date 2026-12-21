@@ -395,6 +395,14 @@ call (0x41, ADPCM channel 1 with bit 6, against the wideband channels 7-9 of A-4
 mask 0x0002 (the usable mask on the 4050 is unknown, and a voice slot that lands on the control
 slot's TDM position would cut the control channel), and the extra byte.
 
+**Internal call DECT 2 → DECT 1 (2026-12-21 14:12, service started by the owner at 12:13).** Two
+handsets registered. Calls that ended before the audio bind (released, a SIP call refused for lack
+of a Line 1 account) left the STUB answering. The internal call that connected sent 0x0230 for both
+legs at once (side leg `{link, 42, 04 00, 01, 00}`, main leg 0x0251 + `{link, 41, 02 00, 01, 00}`),
+and the STUB fell silent from that moment (14:12:44): no 0x0242, no mail for the next 229 s,
+PCM and the control channel without a fault. The stop at 14:16 held the chip in reset ("PARK NOT
+CONFIRMED"). Three calls so far, the same result: **the DCX81 stops at 0x0230**, whatever follows.
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -413,6 +421,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | Q-4050-0010 | What starts the TDM clock after loading |
 | Q-4050-0011 | LPASS PCM bring-up at register level |
 | Q-4050-0012 | Audio channel mails and voice slots on the DCX81 (after the silent STUB of §2k) (answered, §2l) |
+| Q-4050-0013 | The values in 0x0230, the usable slot mask, PCM to TDM slot, voice set-up before the bind (§2l) |
 
 ## 4. What the port touches (per AGENTS.md §1b)
 
