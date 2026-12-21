@@ -46,5 +46,8 @@ rfpi_fallback=maca
 # idle at 0x00: with 0xFF the STUB stays silent. Voice slots: not yet known.
 pcm_slots=8
 pcm_txidle=0x00
+# Control slot 0 both ways, fixed (§2f/§2g): dect-stubd skips its search, which on a
+# restart found a late answer in slot 2 (model doc §2k).
+pcm_ctrl_slot=0
 
 max_calls=3                     # unverified for the DCX81

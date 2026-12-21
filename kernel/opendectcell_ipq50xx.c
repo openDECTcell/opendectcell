@@ -98,6 +98,15 @@ static struct opendectcell dect;
 static void __iomem *lp, *tlmm, *gcc_bcr;
 static struct clk *lp_clk[4];
 static bool lp_running;
+/*
+ * /dev/dect0 was closed with LPASS left running (pcm_off()): a running STUB
+ * that loses the bit clock never finds its frame sync again, so the next
+ * dect-stubd (a service restart, a respawn) found no control slot until the
+ * chip was booted afresh (2026-12-20). The clock and both DMA loops run on
+ * with idle frames until the chip goes into reset (DECT_IOC_RESET 1), the
+ * bench stops them or the module is unloaded.
+ */
+static bool lp_kept;
 static DEFINE_MUTEX(lp_lock);
 static struct dentry *lp_dir;
 
@@ -720,7 +729,16 @@ static int pcm_config(struct dect_pcm_config *c)
 	return 0;
 }
 
-/* Undo everything; lp_lock held. */
+/* LPASS stays up for the next open (lp_kept): only idle frames go out. */
+static void pcm_tx_idle_all(void)
+{
+	unsigned int f;
+
+	for (f = 0; f < 2 * PCM_FPB; f++)
+		memcpy((u8 *)tx_va + f * PCM_FRAME, pcm.tmpl, PCM_FRAME);
+}
+
+/* Undo everything but the running LPASS (lp_kept); lp_lock held. */
 static void pcm_off(void)
 {
 	if (pcm.timer_on) {
@@ -728,8 +746,9 @@ static void pcm_off(void)
 		pcm.timer_on = false;
 	}
 	if (pcm.step >= DECT_PCM_STEP_TDM && lp_running) {
-		lp_tdm_stop();
-		lp_running = false;
+		if (tx_va)
+			pcm_tx_idle_all();
+		lp_kept = true;
 	}
 	vfree(pcm.rxq);
 	vfree(pcm.txq);
@@ -754,12 +773,15 @@ static int pcm_step(unsigned int n)
 		return -EINVAL;
 	switch (n) {
 	case DECT_PCM_STEP_TDM:
-		if (lp_running)
+		if (lp_running && !lp_kept)
 			return -EBUSY;	/* the debugfs bench has it */
-		ret = lp_tdm_start();
-		if (ret)
-			return ret;
-		lp_running = true;
+		if (!lp_running) {
+			ret = lp_tdm_start();
+			if (ret)
+				return ret;
+			lp_running = true;
+		}
+		lp_kept = false;	/* ours again, still in sync */
 		break;
 	case DECT_PCM_STEP_DMA:
 		pcm.rxq = vmalloc(PCM_RXQ * PCM_BLK);
@@ -1077,6 +1099,7 @@ static ssize_t lp_tdm_write(struct file *f, const char __user *ubuf,
 	} else if (sysfs_streq(buf, "stop") && lp_running) {
 		lp_tdm_stop();
 		lp_running = false;
+		lp_kept = false;
 	} else if (strncmp(buf, "capture ", 8) && strncmp(buf, "fill ", 5) &&
 		   !sysfs_streq(buf, "start") && !sysfs_streq(buf, "stop")) {
 		ret = -EINVAL;
@@ -1088,7 +1111,7 @@ static ssize_t lp_tdm_write(struct file *f, const char __user *ubuf,
 static int lp_tdm_show(struct seq_file *m, void *v)
 {
 	mutex_lock(&lp_lock);
-	seq_printf(m, "running %d\n", lp_running);
+	seq_printf(m, "running %d kept %d\n", lp_running, lp_kept);
 	if (lp_running) {
 		seq_printf(m, "audio pll mode %08x digital pll mode %08x gdsc %08x\n",
 			   R(0x0a000000), R(0x0a001000), R(0x0a00b000));
@@ -1186,6 +1209,7 @@ static void lp_bench_exit(void)
 	if (lp_running)
 		lp_tdm_stop();
 	lp_running = false;
+	lp_kept = false;
 	mutex_unlock(&lp_lock);
 	for (i = 0; i < ARRAY_SIZE(lp_clk); i++) {
 		if (lp_clk[i]) {
@@ -1288,6 +1312,20 @@ static long dect_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		if (value > 1)
 			return -EINVAL;
+		/*
+		 * A chip going into reset gets booted afresh: LPASS kept from the
+		 * last daemon goes down, so the boot sees the order that worked
+		 * (upload with the bus idle, the clock from dect-stubd's step 4).
+		 */
+		if (value) {
+			mutex_lock(&lp_lock);
+			if (lp_kept && !pcm.step) {
+				lp_tdm_stop();
+				lp_running = false;
+				lp_kept = false;
+			}
+			mutex_unlock(&lp_lock);
+		}
 		mutex_lock(&dw->lock);
 		/* RESET(1) -> the line low; RESET(0) -> high. */
 		ret = dw->reset ? gpiod_direction_output(dw->reset, !value)

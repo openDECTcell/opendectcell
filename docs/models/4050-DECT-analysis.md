@@ -1,6 +1,6 @@
 # FRITZ!Box 4050: DECT hardware and port plan
 
-Status: **port prepared, nothing runs yet** (2026-12-15). This document holds only facts from public
+Status: **draft port: the base beacons and a handset reached it, no registration completed yet** (2026-12-21, §2k). This document holds only facts from public
 sources (OpenWrt) and the questions sent to the clean room. Chip facts arrive as `[CR 4050/A-NNNN]`
 answers and are added here in our own words when they come.
 
@@ -301,6 +301,35 @@ The release script (`tools/release/build.sh qualcommax/ipq50xx`) knows the targe
 release SDK with the 4050's load-UART DTS change (`openwrt/target/`), which no OpenWrt release
 has yet.
 
+## 2k. The owner's first service start, and restarts (2026-12-20/21)
+
+The owner enabled the base in LuCI with handsets at hand (2026-12-20). From the log:
+
+- the **first** start worked: firmware upload, control slot tx 0 / rx 0 in pass 2, bring-up mails
+  sent, registration opened from LuCI; **a handset reached the base** ("connection up", C-plane
+  contact, enrolment into record 0), so the base beacons. The registration was then rejected
+  (no auth-failure note on the log line; a wrong PIN or a first attempt with 0000 look the same);
+- 80 s later the service was restarted (Save & Apply). The daemon parked the radio and exited;
+  every following `dect-stubd` (the restart and procd's respawns until its crash-loop limit) found
+  **no control slot** in three passes. The init script does not boot a running chip again
+  (`stub.second`), and closing `/dev/dect0` had taken LPASS down: a STUB that loses the bit clock
+  never finds its frame sync again (bench, §2f).
+
+Fix, tested on the box with the radio off (`dect-stubd` without `-g`/`-M`, so no bring-up mail):
+
+- the kernel module keeps LPASS (bit clock, both DMA loops, idle frames from the template) running
+  after `/dev/dect0` closes, and takes it down only when the chip goes into reset
+  (`DECT_IOC_RESET 1`, so a fresh boot sees the old order), on the bench's `stop` or at unload.
+  Before: run 2 found nothing. After: three runs in a row each reached the chip;
+- with the clock kept, the search on runs 2 and 3 reported **tx 2**, rx 0: an answer to the
+  slot-0 contact that came late enough to land in the slot-2 window. Mails sent in slot 2 go
+  nowhere, the park included. The profile now fixes the control slot (`pcm_ctrl_slot=0`,
+  `-T 0 -R 0`), and four runs in a row (fresh boot, then three restarts) each had the contact
+  answered (2 answers, session up, 0 gaps).
+
+**Not tested yet:** the service path with these changes, and a registration with the radio on.
+
+## 3. Questions
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
