@@ -601,6 +601,16 @@ struct stubd {
 	int         uak_0688;		/* 06.88: UAK table at 0x067F */
 	uint8_t     tx_idle;		/* filler for unmapped slots (-a txidle) */
 	uint8_t     tx_voice_idle;	/* filler for the voice lanes */
+	/*
+	 * The DCX81's PCM framing sync on the bus [CR 4050/A-0014 §2]: from
+	 * 0x0250 until the STUB's 0x0252 {slot}, the slot's word carries
+	 * 40-byte frames that start with 0x5A, the rest 0x00. One bit per
+	 * PCM slot; the slot's word is the slot number (the 4050's mapping
+	 * is unknown, A-0014 §5). Bytes go first-byte-low as on the control
+	 * slot, or the other way with -a syncswap.
+	 */
+	uint16_t    vsync_mask;
+	uint8_t     vsync_pos[16];
 	uint32_t    tx_blocks;
 	uint8_t    *tx_tmpl;		/* tx_templates(): two idle frames */
 	/*
@@ -865,6 +875,7 @@ struct stubd {
 		 * carries the link alone. Set by the 4050's board profile.
 		 */
 		int      dcx81;
+		int      sync_swap;	/* syncswap: 0x5A in a word's high byte */
 		/*
 		 * nocallstatus: no <<CALL-INFORMATION>> call status in our
 		 * answers to a handset's call. By default CONNECT carries

@@ -35,6 +35,10 @@ static void send_pcm_sync(struct stubd *s, uint16_t mask)
 		p[0]++;
 	chip_mail(s, 0x0250u, p, sizeof(p));
 	s->reg.sync_ms = mono_ms();
+	if (p[0] < 16u) {
+		s->vsync_mask = (uint16_t)(s->vsync_mask | (1u << p[0]));
+		s->vsync_pos[p[0]] = 0;
+	}
 	printf("call: PCM framing sync: 0x0250 {%02x 5a}\n", p[0]);
 }
 
@@ -71,6 +75,8 @@ static void send_audio_bind(struct stubd *s, uint8_t handle)
  */
 void send_audio_disconnect(struct stubd *s, uint8_t handle)
 {
+	if (s->audio.dcx81)
+		s->vsync_mask = 0;	/* the call's sync ends with it */
 	if (s->audio.dcx81)	/* {link} alone [CR 4050/A-0012 §7] */
 		chip_mail(s, 0x0233u, &handle, 1);
 	else

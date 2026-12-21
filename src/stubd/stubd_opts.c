@@ -191,6 +191,8 @@ int parse_audio(struct audio_cfg *a, const char *spec)
 			a->bind_first = 1;
 		else if (!eq && klen == 5 && !memcmp(key, "dcx81", 5))
 			a->dcx81 = 1;
+		else if (!eq && klen == 8 && !memcmp(key, "syncswap", 8))
+			a->sync_swap = 1;
 		else if (!eq && klen == 3 && !memcmp(key, "nlr", 3))
 			a->nlr = 1;
 		else if (!eq && klen == 5 && !memcmp(key, "nonlr", 5))
@@ -601,7 +603,9 @@ void usage(void)
 		"           alertms=N    ALERTING after CALL-PROC, CONNECT N ms later\n"
 		"           dcx81        the DCX81 STUB's audio mails: 0x0250 framing\n"
 		"                        sync first, wideband flag in 0x0230, no 0x022D,\n"
-		"                        0x0233 with the link only\n"
+		"                        0x0233 with the link only; 0x5A sync frames\n"
+		"                        on the slot until 0x0252 (syncswap: 0x5A in\n"
+		"                        the word's high byte)\n"
 		"           bindfirst    bind the audio after CALL-PROC, CONNECT once\n"
 		"           it is up (EN 300 175-5 9.3.1.8)\n"
 		"           nooverlap    CONNECT a handset's call at once instead of\n"
