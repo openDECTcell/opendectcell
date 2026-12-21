@@ -220,6 +220,7 @@ baresip-mod: src/baresip/opendectcell.c src/libopendectcell/dect_ctl.c src/libop
 	@mkdir -p $(BUILD)
 	STAGING_DIR=$(dir $(TCBIN))/.. $(XCC) -std=gnu11 -Os -Wall -Wextra -Werror -fPIC -shared \
 		-DHAVE_INTTYPES_H -I$(RE_SRC)/include -I$(BARESIP_SRC)/include -Isrc/libopendectcell \
+		$$(grep -qs 'enum bevent_ev' $(BARESIP_SRC)/include/baresip.h && echo -DODC_BEVENT_EV) \
 		-o $(BUILD)/opendectcell.so src/baresip/opendectcell.c src/baresip/peers.c src/libopendectcell/dect_ctl.c
 
 # dect-cell, the link to an openDECTcell controller: needs mbedTLS 3.6, e.g. for

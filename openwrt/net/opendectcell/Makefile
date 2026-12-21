@@ -180,6 +180,7 @@ endif
 define Build/Compile/baresip
 	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-std=gnu11 -Wall -Wextra -fPIC -shared -DHAVE_INTTYPES_H \
+		$$$$(grep -qs 'enum bevent_ev' $(STAGING_DIR)/usr/include/baresip.h && echo -DODC_BEVENT_EV) \
 		-I$(STAGING_DIR)/usr/include/re -I$(PKG_BUILD_DIR)/src/libopendectcell \
 		-o $(PKG_BUILD_DIR)/build/opendectcell.so \
 		$(PKG_BUILD_DIR)/src/baresip/opendectcell.c \
