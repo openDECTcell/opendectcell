@@ -412,6 +412,17 @@ call's slot, holding the slot's data back until the STUB confirms (confirm mail 
 order against 0x0230 not fixed). `-a dcx81` now sends 0x0250 before 0x0251/0x0230 and logs every
 mail of the next 2 s ("after 0x0250") to find the confirm. No voice set-up mail at start-up was found.
 
+**Test call with 0x0250 (2026-12-21 14:33, internal DECT 2 → DECT 1, radio on, agreed with the
+owner).** At the answer the daemon sent, within the same millisecond range: 0x0250 `{02 5a}` and
+0x0230 `{link, 42, 04 00, 01, 00}` for the called leg, then 0x0250 `{01 5a}`, 0x0251 and 0x0230
+`{link, 41, 02 00, 01, 00}` for the caller. The STUB sent two mails after them, both 0x0203 (16
+bytes, first byte 0x02: the link of handle 2), then **nothing**: no 0x0242, no sync confirm, both C-plane
+links failed 8 s later (LAPC), and at the stop 69 s later the session had died (contacts 6, answers 3,
+deaths 1; PCM and control channel without a fault). The park protection held the chip in reset again.
+So 0x0250 alone does not keep the STUB alive. Not yet ruled out: what the daemon puts on the voice
+slots once the path counts as on (stock sends 0x5A filler on a slot until the sync is confirmed,
+A-4050-0013 §4a), and the TDM position of each PCM slot.
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
