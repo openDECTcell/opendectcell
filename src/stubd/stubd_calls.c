@@ -44,7 +44,8 @@ static void send_audio_bind(struct stubd *s, uint8_t handle)
 	/* a wideband call: stock's bind, flags 0x41 and codec byte 0 */
 	int wb = s->reg.call_wideband;
 	uint8_t flags = wb ? (uint8_t)(a->flags | 0x40u) : a->flags;
-	uint8_t codec = wb ? 0u : a->codec;
+	/* the DCX81: the last byte is 0 for every call [CR 4050/A-0021 Q1] */
+	uint8_t codec = (wb || a->dcx81) ? 0u : a->codec;
 	/* the DCX81: byte 4 is the wideband flag [CR 4050/A-0012 §1b] */
 	uint8_t mode = a->dcx81 ? (uint8_t)(wb ? 1u : 0u) : a->mode;
 
