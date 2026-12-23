@@ -575,7 +575,8 @@ static void xlane_bind(struct stubd *s, struct side_link *sl, int i)
 			      a->gain);
 	flags = (uint8_t)((a->flags & 0xB0u) | (1u << (x->channel - 1u)) |
 			  (x->wideband ? 0x40u : 0u));
-	codec = x->wideband ? 0u : a->codec;
+	/* the DCX81: 0 for every call [CR 4050/A-0021 Q1] */
+	codec = (x->wideband || a->dcx81) ? 0u : a->codec;
 	mode = a->dcx81 ? (uint8_t)(x->wideband ? 1u : 0u) : a->mode;
 	chip_assign(s, x->handle, flags, mask, mode, codec);
 	printf("side: second call on handle %u: lane %d, channel %u, TDM word "
