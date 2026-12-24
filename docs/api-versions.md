@@ -1170,3 +1170,10 @@ dialled while no bridge client is connected ends in {CC-RELEASE} with <<RELEASE-
 are placed first, as before. Off by default: the base then connects such a call itself, as it always did, which bench runs use. dect-stubd has it as `-a bridgeonly`, and
 the service sets it. Also, without a change to the API: `verbose` logs the segments and NWK messages received on a side link, prefixed "side:" (issue #17). Layout change; a host
 that does not set the key sees no change on the air. Tests: `dial-refused.trace`, `test_base.c`.
+
+**161.** dect_base.h, dect_proto.h, 2026-12-24: **a call's link waits for the {CC-RELEASE-COM}, and an idle link the main link gives up stays up.** `struct dect_base_link` gains
+`nlr_com_by`; new `DECT_BASE_NLR_COM_MS` (1000). With `cfg.nlr`, `dect_base_nlr_tick()` releases the link after a call the base ended only once the handset has answered our {CC-RELEASE} (<CC.02>
+stopped, EN 300 175-5 §9.5.1), or after 1 s; it used to go at LAPC's acknowledgement of the {CC-RELEASE}. A call the handset ended is released as before. `dect_base_conn_up()`: when a new
+connection takes the main link, the idle one it carried becomes a side link (`link_up` is called for it) and its handset is still answered; the library used to forget it while the chip kept it up.
+With no side link free it is released (0x0202). Layout change; behaviour changes for every host that sets `nlr` or serves more than one handset. Tests: `test_base.c`, `dial-refused.trace`,
+`promote.trace`, `call-in.trace`.

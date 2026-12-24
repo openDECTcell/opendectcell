@@ -4156,10 +4156,14 @@ void dect_base_nlr_tick(struct dect_base *b, uint64_t now)
 		bl->nlr_armed = 1;
 		bl->nlr_lia = (l->cc.peer_basic_service >> 4) == 0x2u;
 		bl->nlr_disc_at = 0;
+		bl->nlr_com_by = now + DECT_BASE_NLR_COM_MS;
 	}
 	bl->cc_was_busy = busy;
 	if (!b->cfg.nlr || !bl->nlr_armed ||
 	    l->lapc.outstanding || l->lapc.txq_count)
+		return;
+	/* our {CC-RELEASE} is unanswered (<CC.02> runs): the answer needs the link */
+	if (l->cc.release_armed && now < bl->nlr_com_by)
 		return;
 	/* lce.release_after_call = no in the handset's profile */
 	i = l->mm.adopted >= 0 ? l->mm.adopted : (int)b->cur;
@@ -5427,6 +5431,49 @@ static void side_down(struct dect_base *b, unsigned k)
 	b->side[k].active = 0;
 }
 
+/*
+ * The main link goes to a new connection: the idle one it carried stays up as
+ * a side link. It used to be forgotten: the chip kept it, nobody answered on
+ * it, and a handset on a link answers no page, so an internal call to a
+ * FRITZ!Fon C6 went unheard (7490, 2026-12-24). It is not released: a C6
+ * comes back at once, and two of them then threw each other off the main
+ * link every 3 s. Only with no side link free it is.
+ */
+static void main_aside(struct dect_base *b)
+{
+	struct dect_base_link *ml = &b->main_link, *sl = NULL;
+	unsigned k;
+
+	for (k = 0; k < DECT_BASE_SIDES && !sl; k++)
+		if (!b->side[k].active)
+			sl = &b->side[k];
+	if (!sl) {
+		dect_base_log(b, "link: no side link free -- releasing the idle "
+			      "link on handle %u", (unsigned)ml->handle);
+		chip_mail(b, 0x0202u, &ml->handle, 1);
+		return;
+	}
+	k = (unsigned)(sl - b->side);
+	memset(sl, 0, sizeof(*sl));
+	sl->link = ml->link;
+	sl->handle = ml->handle;
+	sl->active = 1;
+	sl->lane = -1;
+	/* what it said so far was the main link's to answer */
+	sl->adopted = sl->link.mm.adopted;
+	sl->located_seen = sl->link.mm.stats.located;
+	sl->detach_seen = ml->detach_seen;
+	sl->rejected_seen = sl->link.cc.stats.rejected_identity;
+	/* a side link: no enrolment, and speech only with cfg.two_calls */
+	sl->link.mm.cfg.registration = DECT_MM_REG_CLOSED;
+	dect_cc_set_busy(&sl->link.cc, !b->cfg.two_calls);
+	if (b->cfg.verbose || b->cfg.log_raw)
+		dect_link_set_tx_log(&sl->link, tx_log_side, b);
+	dect_base_log(b, "side: the idle link on handle %u is a side link now",
+		      (unsigned)sl->handle);
+	link_up(b, (int)k);
+}
+
 void dect_base_conn_up(struct dect_base *b, uint8_t handle, uint64_t now)
 {
 	struct dect_base_link *ml = &b->main_link;
@@ -5484,6 +5531,8 @@ void dect_base_conn_up(struct dect_base *b, uint8_t handle, uint64_t now)
 			      ? 0u : b->ring.hs, " (new connection)");
 	if (k >= 0)
 		side_down(b, (unsigned)k);	/* the main link takes it */
+	if (ml->active && handle != ml->handle)
+		main_aside(b);
 	dect_base_main_open(b, handle);
 	link_up(b, -1);
 	if (b->ring.state == DECT_BASE_RING_PAGING) {

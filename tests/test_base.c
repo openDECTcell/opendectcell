@@ -260,6 +260,110 @@ static void test_an_unproved_handset_is_not_seen(void)
 	CHECK_EQ(b.last_seen_ms[1], 2000u);
 }
 
+/*
+ * The base ended a call: its {CC-RELEASE} is out, and the link stays for the handset's {CC-RELEASE-COM}, but not for ever.
+ * A FRITZ!Fon C6 opened a new link just to send it (7490, 2026-12-24).
+ */
+static void test_the_link_waits_for_the_release_com(void)
+{
+	static const uint8_t com[] = { 0x03, 0x5a };
+	struct dect_base b;
+	int answered;
+
+	for (answered = 0; answered < 2; answered++) {
+		dect_base_init(&b);
+		b.ops = &ops;
+		b.cfg.nlr = 1;
+		dect_base_conn_up(&b, 2, 0);
+		b.main_link.link.cc.state = DECT_CC_ST_ACTIVE;
+		dect_base_nlr_tick(&b, 1000);
+		CHECK_EQ(dect_cc_release(&b.main_link.link.cc), 0);
+		n_sent = 0;
+		dect_base_nlr_tick(&b, 1010);
+		CHECK_EQ(n_sent, 0u);
+		if (answered) {
+			hs_sends(&b, 2, com, sizeof(com));
+			CHECK_EQ(b.main_link.link.cc.release_armed, 0);
+			b.main_link.link.lapc.outstanding = 0;	/* the handset acknowledged ours */
+			b.main_link.link.lapc.txq_count = 0;
+			n_sent = 0;
+			dect_base_nlr_tick(&b, 1100);
+		} else {
+			dect_base_nlr_tick(&b, 1010 + DECT_BASE_NLR_COM_MS - 1);
+			CHECK_EQ(n_sent, 0u);
+			dect_base_nlr_tick(&b, 1010 + DECT_BASE_NLR_COM_MS);
+		}
+		CHECK_EQ(n_sent, 1u);
+		CHECK_EQ(sent[0].prim, 0x0202);
+		CHECK_EQ(sent[0].param[0], 2);
+	}
+
+	/* the handset ended it: nothing to wait for */
+	dect_base_init(&b);
+	b.ops = &ops;
+	b.cfg.nlr = 1;
+	dect_base_conn_up(&b, 2, 0);
+	b.main_link.link.cc.state = DECT_CC_ST_ACTIVE;
+	dect_base_nlr_tick(&b, 1000);
+	b.main_link.link.cc.state = DECT_CC_ST_NULL;
+	n_sent = 0;
+	dect_base_nlr_tick(&b, 1010);
+	CHECK_EQ(n_sent, 1u);
+	CHECK_EQ(sent[0].prim, 0x0202);
+	n_sent = 0;
+}
+
+/*
+ * A new connection takes the main link: the idle one it carried stays up as a side link and is still answered. Released, two
+ * FRITZ!Fon C6 threw each other off the main link every 3 s (7490, 2026-12-24).
+ */
+static void test_the_idle_main_link_becomes_a_side_link(void)
+{
+	static const uint8_t alerting[] = { 0x83, 0x01 };
+	struct dect_base b;
+	unsigned k;
+
+	dect_base_init(&b);
+	b.ops = &ops;
+	b.cfg.verbose = 1;
+	n_sent = 0;
+	dect_base_conn_up(&b, 2, 0);
+	dect_base_conn_up(&b, 2, 10);		/* a repeat */
+	CHECK_EQ(b.side[0].active, 0);
+	dect_base_conn_up(&b, 1, 20);
+	CHECK_EQ(n_sent, 0u);			/* nothing released */
+	CHECK_EQ(b.main_link.handle, 1);
+	CHECK_EQ(b.side[0].active, 1);
+	CHECK_EQ(b.side[0].handle, 2);
+	CHECK_EQ(b.side[0].adopted, -1);
+	CHECK_EQ(b.side[0].lane, -1);
+	log_all[0] = '\0';
+	hs_sends(&b, 2, alerting, sizeof(alerting));
+	CHECK(strstr(log_all, "side: nwk in  <-- 83 01") != NULL);
+	CHECK_EQ(b.foreign_seg, 0u);
+
+	/* and back: they change places, on one side link */
+	dect_base_conn_up(&b, 2, 30);
+	CHECK_EQ(b.main_link.handle, 2);
+	CHECK_EQ(b.side[0].active + b.side[1].active + b.side[2].active, 1);
+	CHECK_EQ(b.side[0].handle, 1);
+	dect_base_conn_down(&b, 1, 1);
+	CHECK_EQ(b.side[0].active, 0);
+	CHECK_EQ(b.main_link.active, 1);
+
+	/* no side link free: released, not forgotten */
+	for (k = 0; k < DECT_BASE_SIDES; k++)
+		dect_base_conn_up(&b, (uint8_t)(3u + k), 40);
+	CHECK_EQ(n_sent, 0u);
+	dect_base_conn_up(&b, 1, 50);
+	CHECK_EQ(n_sent, 1u);
+	CHECK_EQ(sent[0].prim, 0x0202);
+	CHECK_EQ(sent[0].param[0], 5);
+	CHECK_EQ(b.main_link.handle, 1);
+	log_all[0] = logged[0] = '\0';
+	n_sent = 0;
+}
+
 int main(void)
 {
 	struct dect_base b;
@@ -267,6 +371,8 @@ int main(void)
 
 	test_an_unproved_handset_is_not_seen();
 	test_verbose_logs_a_side_link();
+	test_the_link_waits_for_the_release_com();
+	test_the_idle_main_link_becomes_a_side_link();
 	test_progress_in_band_follows_the_profile();
 	dect_base_init(&b);
 	b.n_hs = 3;

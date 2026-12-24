@@ -292,6 +292,7 @@ struct dect_base_link {
 	int      nlr_armed;		/* a call ended, release pending */
 	int      nlr_lia;		/* ... and it was list access: DISC first */
 	uint64_t nlr_disc_at;		/* ... DISC queued at, 0 = not yet */
+	uint64_t nlr_com_by;		/* ... wait for {CC-RELEASE-COM} until */
 };
 
 /*
@@ -1297,7 +1298,13 @@ void dect_base_lists_tick(struct dect_base *b, uint64_t now);
  * <link>` [CR A-0127]. The chip's 0x0201 then runs the usual release
  * path. A new call before that disarms it; a profile with
  * lce.release_after_call = no keeps the link (S3u).
+ *
+ * When the base ended the call, its {CC-RELEASE} is acknowledged before the
+ * handset has sent the {CC-RELEASE-COM}: the link stays for that answer, at
+ * most DECT_BASE_NLR_COM_MS. Without the wait a FRITZ!Fon C6 opened a new
+ * link only to send it, and held that link.
  */
+#define DECT_BASE_NLR_COM_MS	1000u
 void dect_base_nlr_tick(struct dect_base *b, uint64_t now);
 
 /*
