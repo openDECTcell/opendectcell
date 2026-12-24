@@ -937,6 +937,7 @@ struct stubd {
 		 * there. 0 = off.
 		 */
 		unsigned ring_attach_ms;
+		int ring_link;
 		/*
 		 * clip=NUMBER and cnip=NAME: the caller identity an
 		 * FP-originated CC-SETUP carries. Both are presented as

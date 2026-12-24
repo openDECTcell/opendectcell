@@ -77,6 +77,7 @@ static void test_parse_and_layers(void)
 	CHECK_EQ(hp.cc_name_method, 2u);		/* both, from gigaset */
 	CHECK_EQ(hp.cc_signal_external, 0x44u);
 	CHECK_EQ(hp.lce_release_after_call, 1u);	/* default */
+	CHECK_EQ(hp.lce_ring_on_link, 0u);		/* default: page */
 	CHECK_EQ(hp.cc_timer, 0u);
 
 	/* 43.5 is in the first range; 42.9 is not (42.9 < 42.10) */
@@ -309,6 +310,33 @@ static void test_motorola_o201_file(void)
 	CHECK_EQ(hp.cc_basic_service, 0u);
 }
 
+static void test_avm_c6_file(void)
+{
+	static char mtext[4096], dtext[4096];
+	struct dect_profile mfr, dev;
+	struct dect_hs_profile hp;
+	char desc[256];
+
+	CHECK(read_file("profiles/avm.profile", mtext, sizeof(mtext)) > 0);
+	CHECK(read_file("profiles/avm-fritzfon-c6.profile", dtext, sizeof(dtext)) > 0);
+	CHECK_EQ(parse(mtext, &mfr), 0);
+	CHECK_EQ(n_reports, 0u);
+	CHECK_EQ(mfr.kind, DECT_PROFILE_MANUFACTURER);
+	CHECK(strcmp(mfr.id, "avm") == 0);
+	CHECK_EQ(parse(dtext, &dev), 0);
+	CHECK_EQ(n_reports, 0u);
+	CHECK_EQ(dev.kind, DECT_PROFILE_DEVICE);
+	CHECK(strcmp(dev.id, "avm-fritzfon-c6") == 0);
+	CHECK(strcmp(dev.extends, "avm") == 0);
+	dect_profile_resolve(&mfr, &dev, NULL, &hp);
+	CHECK_EQ(hp.lce_ring_on_link, 1u);		/* setup */
+	CHECK(dect_profile_describe(&hp, desc, sizeof(desc)) > 0);
+	CHECK(strcmp(desc, "lce.ring_on_link=setup") == 0);
+	/* the manufacturer layer alone changes nothing */
+	dect_profile_resolve(&mfr, NULL, NULL, &hp);
+	CHECK_EQ(hp.lce_ring_on_link, 0u);
+}
+
 int main(void)
 {
 	test_parse_and_layers();
@@ -317,5 +345,6 @@ int main(void)
 	test_errors();
 	test_keys_and_override();
 	test_motorola_o201_file();
+	test_avm_c6_file();
 	return CHECK_DONE();
 }

@@ -195,6 +195,8 @@ int parse_audio(struct audio_cfg *a, const char *spec)
 			a->bridge_only = 0;
 		else if (!eq && klen == 3 && !memcmp(key, "nlr", 3))
 			a->nlr = 1;
+		else if (!eq && klen == 8 && !memcmp(key, "ringlink", 8))
+			a->ring_link = 1;
 		else if (!eq && klen == 5 && !memcmp(key, "nonlr", 5))
 			a->nlr = 0;
 		else if (!eq && klen == 13 && !memcmp(key, "allcallstatus", 13))
@@ -595,6 +597,9 @@ void usage(void)
 		"           0x80 with narrowband)\n"
 		"           nocallstatus no <<CALL-INFORMATION>> call status in our\n"
 		"           SETUP-ACK/CALL-PROC/ALERTING/CONNECT to a handset's call\n"
+		"           ringlink     ring a handset that holds a link open with the\n"
+		"           SETUP over that link, no release, no page (profile key\n"
+		"           lce.ring_on_link = setup, for every handset)\n"
 		"           nonlr        do not release the link after its last call or\n"
 		"           list session (default: release, 0x0202, a DISC first\n"
 		"           after list access, as stock)\n"

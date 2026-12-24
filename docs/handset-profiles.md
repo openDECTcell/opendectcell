@@ -5,7 +5,7 @@
 handset's profile** (its `<store>.profile`, below) for these keys:
 `cc.call_status`, `cc.basic_service`, `cc.signal.external` (unless `-a
 signal=` is given), `cc.name.method` and `cc.name.display` (on our ring),
-`lce.release_after_call`, `notify`, `trust.terminal_capability` with
+`lce.release_after_call`, `lce.ring_on_link`, `notify`, `trust.terminal_capability` with
 `cap.ngdect`, and `reg.tries_0000_first` (log text). The other keys are
 accepted and resolved; the log says when a handset's profile uses one that
 this build does not act on yet. This page is the contract for whoever writes
@@ -124,6 +124,7 @@ standard behaviour, what a handset without a profile gets.
 | key | values | default | effect | today |
 |---|---|---|---|---|
 | `lce.release_after_call` | `yes`, `no` | `yes` | release the link after its last call or list session (EN 300 175-5 §14.2.7) | `-a nonlr` = `no` |
+| `lce.ring_on_link` | `page`, `setup` | `page` | an incoming call to a handset that holds a link: `page` = release the link, then page (a linked handset may ignore pages); `setup` = the {CC-SETUP} over that link at once, no release, no page, as the vendor's 7490 host does for every handset ([CR 7490/A-0022 §4.2]). With several handsets, only over the link of the handset called: one that has named itself, or the connection handle it last proved its identity on; otherwise it is paged. Internal calls too. Catalog B-LNK-01. `setup` is tested on the 7490 only | `-a ringlink` = `setup` for every handset |
 | `reg.tries_0000_first` | `yes`, `no` | `no` | the handset tries PIN 0000 by itself before asking the user; the refused try is logged as expected, not as an attack | log text only |
 | `lists.serve` | `yes`, `no` | `yes` | answer list access (TS 102 527-3 §7.4.10); `no` = every session "list not supported" | built in |
 | `line.selection` | `auto`, `fp`, `hash` | `auto` | how a handset picks a line: `auto` = its <<CALL-INFORMATION>> (Part 3), else the FP's default line; `hash` = `#` + digit before the number (§7.4.5.2.3) | planned |

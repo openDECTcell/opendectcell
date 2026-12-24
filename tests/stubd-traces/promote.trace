@@ -57,9 +57,9 @@ tick 300
 ctl remote-released call=1 reason=normal
 ev ok verb=remote-released call=1
 fp 03 4d
-mail 0202 02
 tick 300
 pp 83 5a
+mail 0202 02
 tick 500
 down
 on 1

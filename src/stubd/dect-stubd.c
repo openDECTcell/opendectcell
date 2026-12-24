@@ -1199,6 +1199,7 @@ int main(int argc, char **argv)
 	s.base.cfg.basic_svc_set = s.audio.basic_svc_set;
 	s.base.cfg.ring_ms = s.audio.ring_ms;
 	s.base.cfg.ring_attach_ms = s.audio.ring_attach_ms;
+	s.base.cfg.ring_on_link = s.audio.ring_link;
 	s.base.cfg.pin = s.pin;
 	s.base.cfg.line_name = s.audio.line_name;
 	memcpy(s.base.cfg.codeclist, s.audio.codeclist, s.audio.codeclist_len);

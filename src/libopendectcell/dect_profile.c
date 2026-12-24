@@ -65,6 +65,8 @@ static const struct key keys[] = {
 	  "clip|display|both", 0, 0, 0, "call", "How the caller's number is shown" },
 	{ "lce.release_after_call", T_WORDS, OFF(lce_release_after_call), YN,
 	  0, 0, 1, "link", "End the radio link after each call" },
+	{ "lce.ring_on_link", T_WORDS, OFF(lce_ring_on_link), "page|setup",
+	  0, 0, 0, "link", "Ring it over a link it holds open (setup) or page it (page)" },
 	{ "reg.tries_0000_first", T_WORDS, OFF(reg_tries_0000_first), YN,
 	  0, 0, 0, "link", "It tries PIN 0000 first when registering" },
 	{ "lists.serve", T_WORDS, OFF(lists_serve), YN, 0, 0, 1,
