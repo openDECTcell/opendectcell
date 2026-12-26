@@ -89,6 +89,10 @@ with tempfile.TemporaryDirectory() as d:
     check(out == 'none', 'a tls_cafile that does not exist: no sip_cafile line: %r' % out)
 check('v=$(bs_cafile) && echo "sip_cafile $v"' in src, 'the baresip config does not use bs_cafile')
 
+# the generated config line is built from the same helpers
+check('echo "sip_listen $(bs_listen_addr "$sipbind"):$v"' in src, 'the baresip config does not use bs_listen_addr')
+check('echo "opendectcell_peers $BS_PEERS"' in src, 'the baresip config does not carry the peers')
+
 # Registering again early enough: libre closes a TCP or TLS connection without traffic after 900 s, and baresip
 # registers again after rwait percent of the time the registrar granted, whatever the transport setting (a provider's
 # NAPTR record may choose TLS)
@@ -124,10 +128,6 @@ check(';rwait=5;' in account(CFG_regint='86400'), 'the least baresip takes is 5 
 out = account(CFG_register='0')
 check(';regint=0;' in out and 'rwait' not in out, 'register off: no registration: %r' % out)
 check('rwait' not in account(CFG_regint='x'), 'not a number: no rwait')
-
-# the generated config line is built from the same helpers
-check('echo "sip_listen $(bs_listen_addr "$sipbind"):$v"' in src, 'the baresip config does not use bs_listen_addr')
-check('echo "opendectcell_peers $BS_PEERS"' in src, 'the baresip config does not carry the peers')
 
 if failed:
     sys.exit(1)
