@@ -89,6 +89,25 @@ with tempfile.TemporaryDirectory() as d:
     check(out == 'none', 'a tls_cafile that does not exist: no sip_cafile line: %r' % out)
 check('v=$(bs_cafile) && echo "sip_cafile $v"' in src, 'the baresip config does not use bs_cafile')
 
+# auth_user without auth_pass makes baresip drop every account after it
+lib = '\n'.join(func(src, n) for n in ('bs_safe', 'bs_line'))
+ACCOUNT = '''
+BS_AORS=' '; BS_SECS=' '; LINE_1_1=voip1; DEFCODECS=PCMA/8000/1
+config_get_bool() { config_get "$@"; }
+bs_line 1 1 | sed 's/;regint=.*//'
+cat "$BS_DIR/accounts" 2>/dev/null | sed 's/;regint=.*//'
+'''
+for user, password, want, said in (
+        ('auth', 'secret', ';auth_user=auth;auth_pass=secret', ''),
+        ('', 'secret', ';auth_pass=secret', ''),
+        ('auth', '', '', 'no password'),
+        ('auth', 'a;b', '', 'baresip cannot take'),
+        ('', '', '', '')):
+    with tempfile.TemporaryDirectory() as d:
+        out, err = run(ACCOUNT, BS_DIR=d, CFG_user='100', CFG_domain='sip.example.org', CFG_enc_auto='0', CFG_authuser=user, CFG_password=password)
+    check(out == '<sip:100@sip.example.org>' + want, 'account of %r/%r: %r %r' % (user, password, out, err))
+    check(said in err and ('LOG:' in err) == bool(said), 'what it says for %r/%r: %r' % (user, password, err))
+
 # the generated config line is built from the same helpers
 check('echo "sip_listen $(bs_listen_addr "$sipbind"):$v"' in src, 'the baresip config does not use bs_listen_addr')
 check('echo "opendectcell_peers $BS_PEERS"' in src, 'the baresip config does not carry the peers')

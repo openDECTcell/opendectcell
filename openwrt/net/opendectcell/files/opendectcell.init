@@ -521,12 +521,18 @@ bs_line() {
 	config_get v "$sec" display
 	v=$(printf '%s' "$v" | tr -d '"<>\\')
 	[ -n "$v" ] && line="\"$v\" $line"
-	config_get v "$sec" authuser
-	[ -n "$v" ] && bs_safe "$v" && line="$line;auth_user=$v"
+	# The authentication user goes with the password only: for one without
+	# the other baresip asks at its console, gets no answer, and reads none
+	# of the accounts that follow
+	config_get c "$sec" authuser
 	config_get v "$sec" password
-	if [ -n "$v" ]; then
-		bs_safe "$v" && line="$line;auth_pass=$v" ||
-			log "DECT $slot line $n: the password has a character baresip cannot take (; \" < > or a space)"
+	if [ -n "$v" ] && bs_safe "$v"; then
+		[ -n "$c" ] && bs_safe "$c" && line="$line;auth_user=$c"
+		line="$line;auth_pass=$v"
+	elif [ -n "$v" ]; then
+		log "DECT $slot line $n: the password has a character baresip cannot take (; \" < > or a space)"
+	elif [ -n "$c" ]; then
+		log "DECT $slot line $n: profile '$sec' has an authentication user but no password; the user is left out"
 	fi
 	config_get v "$sec" outbound
 	[ -n "$v" ] && bs_safe "$v" && line="$line;outbound=\"sip:$v\""
