@@ -487,6 +487,21 @@ bs_safe() {
 	return 0
 }
 
+# How early to register again, in percent of the time the registrar grants
+# (baresip's rwait). libre closes a TCP or TLS connection on which it has
+# received nothing for 900 s, and the provider's calls come in over it, so
+# this aims at 600 s. For every transport: with "udp" none is named, and the
+# provider's DNS may choose TLS (NAPTR). A shorter interval alone does not do:
+# a registrar may refuse it (423) and grant longer. Hence at most 50 %, too.
+bs_rwait() {
+	local p
+	case "$1" in ''|0*|*[!0-9]*) return 1 ;; esac
+	p=$((60000 / $1))
+	[ "$p" -le 50 ] || p=50
+	[ "$p" -ge 5 ] || p=5
+	echo "$p"
+}
+
 bs_line() {
 	local slot="$1" n="$2" sec v user dom aor line codecs c auto
 	eval "sec=\$LINE_${slot}_$n"
@@ -536,6 +551,7 @@ bs_line() {
 	if [ "$v" = 1 ]; then
 		config_get v "$sec" regint 3600
 		line="$line;regint=$v"
+		v=$(bs_rwait "$v") && line="$line;rwait=$v"
 	else
 		line="$line;regint=0"
 	fi

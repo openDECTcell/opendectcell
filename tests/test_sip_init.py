@@ -93,6 +93,42 @@ check('v=$(bs_cafile) && echo "sip_cafile $v"' in src, 'the baresip config does 
 check('echo "sip_listen $(bs_listen_addr "$sipbind"):$v"' in src, 'the baresip config does not use bs_listen_addr')
 check('echo "opendectcell_peers $BS_PEERS"' in src, 'the baresip config does not carry the peers')
 
+# Registering again early enough: libre closes a TCP or TLS connection without traffic after 900 s, and baresip
+# registers again after rwait percent of the time the registrar granted, whatever the transport setting (a provider's
+# NAPTR record may choose TLS)
+BS_LINE = r'''
+config_get_bool() { config_get "$@"; }
+BS_MODS=/nonexistent; BS_AORS=" "; BS_SECS=" "; BS_ACCOUNTS=0; LINE_1_1=voip1
+CFG_user=u; CFG_domain=sip.example.net; CFG_enc_auto=0
+BS_DIR="$OUT"; bs_line 1 1; cat "$OUT/accounts"
+'''
+
+
+def account(**cfg):
+    with tempfile.TemporaryDirectory() as d:
+        code = ''.join(func(src, n) for n in ('bs_safe', 'bs_rwait', 'bs_line')) + BS_LINE
+        return run(code, OUT=d, **cfg)[0]
+
+
+def renew(out, granted=0):
+    """Seconds until baresip registers again; granted: the registrar's own time, 0 for the one asked for."""
+    m = re.search(r';regint=(\d+);rwait=(\d+);', out)
+    return (granted or int(m.group(1))) * int(m.group(2)) // 100 if m else None
+
+
+for t in ('', 'udp', 'tcp', 'tls'):
+    out = account(CFG_transport=t)
+    check(';regint=3600;' in out and renew(out) and 300 <= renew(out) < 900, 'transport %r: the default: %r' % (t, out))
+for v in ('60', '300', '600', '900', '1200', '1620', '1800', '7200', '17000'):
+    out = account(CFG_regint=v)
+    check(';regint=%s;' % v in out and renew(out) and renew(out) < 900, 'regint %s: registers again in time: %r' % (v, out))
+out = account(CFG_regint='600')
+check(renew(out, 1620) < 900, 'a registrar that grants no less than 1620 s: %r' % out)
+check(';rwait=5;' in account(CFG_regint='86400'), 'the least baresip takes is 5 percent')
+out = account(CFG_register='0')
+check(';regint=0;' in out and 'rwait' not in out, 'register off: no registration: %r' % out)
+check('rwait' not in account(CFG_regint='x'), 'not a number: no rwait')
+
 if failed:
     sys.exit(1)
 print('test_sip_init.py: ok')

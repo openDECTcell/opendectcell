@@ -898,7 +898,7 @@ function addProfileOptions(ps) {
 		_('Register with the server. Off for a peer that calls this handset directly by address.'));
 	o.default = '1';
 	o.rmempty = false;
-	o = opt('acct', form.Value, 'regint', _('Registration interval'), _('Seconds between registrations.'));
+	o = opt('acct', form.Value, 'regint', _('Registration interval'), _('The time asked for with the server, in seconds. The base registers again well before it ends, about every 10 minutes by default, so that the connection to the server stays open for incoming calls.'));
 	o.datatype = 'range(60,86400)';
 	o.placeholder = '3600';
 	o.depends('register', '1');

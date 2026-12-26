@@ -232,7 +232,7 @@ pop-up has five tabs.
 | **Password** | The SIP password |
 | **Registrar** | The provider's SIP server, `host` or `host:port`, e.g. `sip.example.net`, or `192.168.178.1` for a FRITZ!Box. Required |
 | **Register** | On (default): the base registers with the server. Off for a peer that calls this line directly by address |
-| **Registration interval** | Seconds between registrations, 60-86400; default 3600 |
+| **Registration interval** | How long a registration is asked to last, in seconds, 60-86400; default 3600. The base registers again well before that, about every 10 minutes by default: baresip closes a TCP or TLS connection on which nothing has arrived for 15 minutes, and calls from the provider come in over it. Above 18000 that is no longer early enough |
 
 User name, login name and password cannot contain `;`, `"`, `<`, `>` or
 spaces (the SIP client cannot take them).

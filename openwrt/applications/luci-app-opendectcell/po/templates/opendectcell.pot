@@ -1110,7 +1110,7 @@ msgid "Registration interval"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/opendectcell/settings.js:672
-msgid "Seconds between registrations."
+msgid "The time asked for with the server, in seconds. The base registers again well before it ends, about every 10 minutes by default, so that the connection to the server stays open for incoming calls."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/opendectcell/settings.js:677
