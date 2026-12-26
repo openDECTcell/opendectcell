@@ -522,13 +522,6 @@ static void loop_tick(struct stubd *s, uint64_t now)
 	cs_connect_tick(s, now);
 	nlr_tick(s, now);
 	connect_tick(s, now);
-	/*
-	 * The main link binds its audio from base_call_up(), which dect_base
-	 * runs per received message; a call the far end answers while the
-	 * handset stays quiet would bind only at its next message (its
-	 * release). Check every tick as well.
-	 */
-	base_call_up(s, now);
 	reg_window_tick(s, now);
 	contacts_tick(s, now);
 	calls_tick(now, 0);
@@ -675,6 +668,14 @@ static void loop_tick(struct stubd *s, uint64_t now)
 		if (!dect_cc_busy(&s->base.main_link.link.cc))
 			s->reg.nonspeech_noted = 0;
 		pump_lapc(s);
+		/*
+		 * The main link binds its audio from base_call_up(), which
+		 * dect_base runs per received message; a call the far end
+		 * answers while the handset stays quiet would bind only at
+		 * its next message (its release). Check every tick as well,
+		 * after the pump: the CONNECT goes out before the bind.
+		 */
+		base_call_up(s, now);
 	}
 }
 
