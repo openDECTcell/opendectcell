@@ -133,7 +133,7 @@ UCI in `start_service()`):
 |---|---|
 | Audio bind | `sel`, `gain`, `flags`, `mask`, `mode`, `codec`, `slotmask`, `noslotcfg`, `remode`, `noremode`, `toneword`, `txidle`, `voiceidle`, `lane2`, `lane3` |
 | Registration | `regopen[=SECS]`, `regwindow=SECS`, `subslot`, `ipuio`, `locauth`/`nolocauth`, `authfirst`/`noauthfirst` |
-| Calls | `twocalls`, `narrowband`, `basicsvc`, `signal`/`nosignal`, `dialwait`, `nooverlap`, `alertms`, `bindfirst`, `setuptries`, `codeclist`, `infoie`, `nocallstatus`, `allcallstatus`, `nonlr`, `ring=MS`, `ringattach=MS` |
+| Calls | `twocalls`, `narrowband`, `basicsvc`, `signal`/`nosignal`, `dialwait`, `nooverlap`, `alertms`, `bindfirst`, `bridgeonly`, `setuptries`, `codeclist`, `infoie`, `nocallstatus`, `allcallstatus`, `nonlr`, `ring=MS`, `ringattach=MS` |
 | Lines, caller id | `linename`, `lineid`, `linetype`, `callid`, `callstatus`, `clip`, `cnip` |
 | Clock | `timesync=auto|force|off`, `timeupdate=MIN` |
 | Files, sockets, display | `ctl=PATH` / `noctl`, `statefile=PATH` / `nostatefile`, `led=PATH` / `noled`, `profiles=DIR` (not in `usage()`) |
@@ -200,7 +200,7 @@ own (`stubd_test_ms`, `stubd_test_wall`). The history is in
 
 | Test | What it does |
 |---|---|
-| `tests/test_stubd.c` with `tests/stubd-traces/*.trace` | Golden traces of the whole daemon above the transport: a script plays the chip and the handsets, and every mail the daemon sends is compared with the expectations in the trace. Traces: `register`, `register-ipuio`, `locate`, `locate-second`, `call-in`, `call-out`, `call-waiting`, `side-ring`, `internal-call`, `dial-local`, `deregister`, `promote`, `list-access`, `list-access-unauthenticated`, `notices`, `time-round`. Format of the script: the comment at the top of `tests/test_stubd.c`. `GOLDEN_UPDATE=1 build/test_stubd` rewrites the expectations (review the diff). The daemon's log goes to `build/test_stubd.log` |
+| `tests/test_stubd.c` with `tests/stubd-traces/*.trace` | Golden traces of the whole daemon above the transport: a script plays the chip and the handsets, and every mail the daemon sends is compared with the expectations in the trace. Traces: `register`, `register-ipuio`, `locate`, `locate-second`, `locate-unsync`, `call-in`, `call-out`, `call-waiting`, `side-ring`, `internal-call`, `dial-local`, `dial-refused`, `deregister`, `promote`, `list-access`, `list-access-unauthenticated`, `notices`, `time-round`. Format of the script: the comment at the top of `tests/test_stubd.c`. `GOLDEN_UPDATE=1 build/test_stubd` rewrites the expectations (review the diff). The daemon's log goes to `build/test_stubd.log` |
 | `tests/test_stubd_cell.c` | Cell mode media: `dect-cell` played on a socket pair, the chip by scripted mails; MEDIA_OPEN and MEDIA_CLOSE, lane detection, speech both ways through the audio socket, snapshot, release |
 | `tests/test_ssc_align.c` | `ssc_align.c` |
 | `tests/test_base.c`, `tests/test_trace.c` and the per-layer tests | The library underneath (`dect_base`, `dect_link`, layers) |

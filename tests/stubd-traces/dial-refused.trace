@@ -1,0 +1,85 @@
+# bridgeonly (the service sets it) and no bridge client: a number dialled is
+# refused with <<RELEASE-REASON>> "user unknown", not connected to silence
+# (issue #14). First with the digits in {CC-INFO}, then en bloc, then
+# from DECT 2 on a side link. -C: no ciphering. Identities, keys and
+# numbers are made up.
+sub 1 80 a8 03 11 22 33 44
+sub 2 80 a8 03 55 66 77 88
+args -C -a twocalls,bridgeonly,dialwait=2000
+start
+ev hello api=N lines=1 hs=2
+ev hs hs=1 state=registered name="DECT 1" wideband=1
+ev hs hs=2 state=registered name="DECT 2" wideband=1
+mail 0153 00
+mail 0169 07
+mail 0157 00
+mail 015b 01
+mail 022c 01
+mail 0247 03 00 00
+mail 0247 04 00 00
+mail 0247 05 00 00
+mail 0247 06 00 00
+mail 0247 02 01 00
+mail 020a 02 c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf 00
+mail 0247 01 01 00
+mail 020a 01 b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf 00
+mail 017c 00 03
+
+
+up 1
+# {CC-SETUP}: normal call, basic speech; no number yet.
+pp 03 05 05 07 80 a8 03 11 22 33 44 06 07 a0 a5 00 01 23 45 60 e0 80
+fp 83 0d 7e 06 01 00 81 02 01 82
+# {CC-INFO} <<MULTI-KEYPAD>> "030".
+pp 03 7b 2c 03 30 33 30
+tick 1500
+mail fff1 07 18 95 00 00 11 00
+mail fff1 07 29 95 00 00 11 00
+mail fff1 07 3a 95 00 00 11 00
+mail fff1 07 4b 95 00 00 11 00
+mail fff1 07 5c 95 00 00 11 00
+mail fff1 07 6d 95 00 00 11 00
+mail fff1 07 18 95 00 00 11 00
+mail fff1 07 18 95 00 00 11 00
+# Quiet for 2000 ms: the number is complete, and nobody can carry it.
+tick 1000
+fp 83 4d e2 12
+mail 0202 01
+# {CC-RELEASE-COM}
+pp 03 5a
+tick 500
+down
+tick 1000
+
+up 1
+# {CC-SETUP} en bloc: "0301234", <<SENDING-COMPLETE>>.
+pp 03 05 05 07 80 a8 03 11 22 33 44 06 07 a0 a5 00 01 23 45 60 e0 80 2c 07 30 33 30 31 32 33 34 a1
+fp 83 02 7e 06 01 00 81 02 01 83
+fp 83 4d e2 12
+mail 0202 01
+tick 100
+pp 03 5a
+tick 500
+down
+tick 1000
+
+# DECT 1 starts a call and dials nothing; DECT 2 dials on a side link.
+up 1
+pp 03 05 05 07 80 a8 03 11 22 33 44 06 07 a0 a5 00 01 23 45 60 e0 80
+fp 83 0d 7e 06 01 00 81 02 01 82
+tick 100
+up 2
+pp 03 05 05 07 80 a8 03 55 66 77 88 06 07 a0 a5 00 01 23 45 60 e0 80 2c 07 30 33 30 31 32 33 34 a1
+fp 83 02 7e 06 01 00 82 02 01 83
+fp 83 4d e2 12
+tick 100
+pp 03 5a
+tick 500
+down
+on 1
+pp 03 4d e2 00
+fp 83 5a
+mail 0202 01
+tick 500
+down
+tick 1000

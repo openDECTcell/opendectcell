@@ -21,6 +21,8 @@
  *   store N         before start: an empty store RUN/sub.N, passed as -s,
  *                   for a handset to enrol into
  *   args ...        before start: more daemon arguments
+ *   clock unsync    before start: the kernel's clock is not synchronised
+ *                   (default: it is, whatever the machine's own says)
  *   start           the daemon starts: main() with -g and the above
  *   up H            the chip: connection up on handle H (0x0200); H is
  *                   now the current handle
@@ -56,6 +58,7 @@
 
 uint64_t stubd_test_ms = 1000;
 time_t stubd_test_wall = 1793350800;	/* 2026-10-30 09:00:00 UTC */
+int stubd_test_unsync;
 
 #define T_LINE_MAX	1024u
 #define T_OUT_MAX	64u
@@ -546,6 +549,7 @@ static void run_trace(const char *file)
 	prepare_run_dir();
 	stubd_test_ms = 1000;
 	stubd_test_wall = 1793350800;
+	stubd_test_unsync = 0;
 
 	argv[argc++] = "dect-stubd";
 	argv[argc++] = "-g";
@@ -585,6 +589,8 @@ static void run_trace(const char *file)
 			for (tok = strtok(args, " "); tok && argc < 60;
 			     tok = strtok(NULL, " "))
 				argv[argc++] = tok;
+		} else if (!strcmp(line, "clock unsync")) {
+			stubd_test_unsync = 1;
 		} else if (!strcmp(line, "start")) {
 			break;
 		} else {

@@ -261,6 +261,8 @@ check: $(TESTS)
 	@python3 -I tests/test_sip_init.py
 	@python3 -I tests/test_luci_acl.py
 	@python3 -I tests/test_enroll_start.py
+	@python3 -I tests/test_chip_start.py
+	@python3 -I tests/test_sip_reload.py
 
 clean:
 	rm -rf $(BUILD)

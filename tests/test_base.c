@@ -189,6 +189,54 @@ static void test_progress_in_band_follows_the_profile(void)
 	CHECK_EQ(b.main_link.link.progress_for(&b, u, sizeof(u)), -1);
 }
 
+/* A NWK message from the handset on handle h, as the chip's 0x0203 segments. */
+static void hs_sends(struct dect_base *b, uint8_t h, const uint8_t *nwk, size_t n)
+{
+	uint8_t frame[DECT_LC_LAPC_MAX], cs[DECT_LC_FRAME_MAX];
+	size_t fl = dect_lapc_build_i(frame, sizeof(frame), 0, 1, DECT_LAPC_LLN_A, 0, 0, 0, 0, nwk, n);
+	size_t cl = dect_lc_build(frame, fl, 0, cs, sizeof(cs)), off;
+	struct dect_mail m;
+
+	CHECK(fl > 0 && cl > 0);
+	for (off = 0; off + 5u <= cl; off += 5u) {
+		memset(&m, 0, sizeof(m));
+		m.prim = 0x0203u;
+		m.param_len = 13;
+		m.param[0] = m.param[12] = h;
+		m.param[1] = 0x01;
+		memcpy(&m.param[2], cs + off, 5);
+		CHECK_EQ(dect_base_segment(b, &m, 100), 0);
+	}
+}
+
+/* -v shows what a handset sends on a side link too, as on the main link (issue #17), and nothing without -v. */
+static void test_verbose_logs_a_side_link(void)
+{
+	static const uint8_t alerting[] = { 0x83, 0x01 };
+	struct dect_base b;
+	int v;
+
+	for (v = 0; v < 2; v++) {
+		dect_base_init(&b);
+		b.ops = &ops;
+		b.cfg.verbose = v;
+		dect_base_conn_up(&b, 1, 0);
+		b.main_link.link.cc.state = DECT_CC_ST_ACTIVE;	/* busy, so handle 2 gets a side link */
+		dect_base_conn_up(&b, 2, 0);
+		log_all[0] = '\0';
+		hs_sends(&b, 1, alerting, sizeof(alerting));
+		CHECK_EQ(strstr(log_all, "reg: nwk in  <-- 83 01") != NULL, v);
+		CHECK(strstr(log_all, "side: ") == NULL);
+		log_all[0] = '\0';
+		hs_sends(&b, 2, alerting, sizeof(alerting));
+		CHECK_EQ(strstr(log_all, "side: cs in ") != NULL, v);
+		CHECK_EQ(strstr(log_all, "side: nwk in  <-- 83 01") != NULL, v);
+		CHECK(strstr(log_all, "reg: ") == NULL);
+	}
+	log_all[0] = logged[0] = '\0';
+	n_sent = 0;
+}
+
 static void test_an_unproved_handset_is_not_seen(void)
 {
 	struct dect_base b;
@@ -218,6 +266,7 @@ int main(void)
 	char nm_buf[64];
 
 	test_an_unproved_handset_is_not_seen();
+	test_verbose_logs_a_side_link();
 	test_progress_in_band_follows_the_profile();
 	dect_base_init(&b);
 	b.n_hs = 3;

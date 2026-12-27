@@ -52,6 +52,16 @@ trap 'rm -rf "$work"' EXIT
 tar --zstd -xf "$cache/$archive" -C "$work"
 ib=$work/openwrt-imagebuilder-$openwrt-$slug.Linux-x86_64
 
+# The ImageBuilders up to 25.12.6 take a package's ABI version from the line with all its
+# tags and cut it wrongly when another tag follows: "openwrt:section (no such package)".
+# This is OpenWrt's own fix (openwrt/openwrt 2781973f3424); an ImageBuilder that has it
+# is left alone.
+if grep -q 'grep openwrt:abiversion | awk' "$ib/Makefile"; then
+	sed -i "s/grep openwrt:abiversion | awk .*)\$/tr ' ' '\\\\n' | grep '^openwrt:abiversion=' | cut -d= -f2)/" "$ib/Makefile"
+	grep -qF "tr ' ' '\n' | grep '^openwrt:abiversion=' | cut -d= -f2)" "$ib/Makefile" ||
+		{ echo "could not fix the ABI version lookup of this ImageBuilder" >&2; exit 1; }
+fi
+
 # The index lists packages as name-version.apk; build.sh names its files with
 # the architecture added so the two targets' files do not collide.
 for f in "$apks"/*.apk; do

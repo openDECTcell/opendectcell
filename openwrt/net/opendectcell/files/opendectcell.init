@@ -129,6 +129,19 @@ uci_get() {
 	eval "$1=\$__v"
 }
 
+# The certificate authorities baresip checks a TLS server against: option
+# tls_cafile, else the system's bundle (package ca-bundle), as the web
+# interface says. With none named in its config baresip loads none, and
+# every TLS registrar then fails the check ("unable to get local issuer
+# certificate", seen with tel.t-online.de on 2026-12-15).
+bs_cafile() {
+	local v
+	uci_get v tls_cafile '' 'A-Za-z0-9/._-'
+	[ -n "$v" ] || v=${CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}
+	[ -f "$v" ] || return 1
+	echo "$v"
+}
+
 # The IPv4 address baresip listens on (sip_bind): 'lan' (the default) or another interface name,
 # an address, or 'all'. A box listens on the network it serves, not on every address it has; an
 # interface that has no address yet gets 15 s, then the box listens on all addresses and says so.
@@ -331,6 +344,17 @@ chip_unhold() {
 	return 0
 }
 
+# Waits for a daemon told to stop: it parks the radio first, and procd kills it
+# after term_timeout (10 s). Fails if it is still there after 15 s.
+stubd_wait() {
+	local i=0
+	while pidof dect-stubd >/dev/null; do
+		[ $i -lt 15 ] || return 1
+		sleep 1
+		i=$((i + 1))
+	done
+}
+
 # A chip whose park dect-stubd did not confirm goes into reset at the stop,
 # so nothing transmits whatever the daemon left behind: a crash, a kill
 # after term_timeout, a park the chip read back as not done. The daemon
@@ -338,12 +362,9 @@ chip_unhold() {
 # a STUB build it cannot read back, the park mails on the wire to a chip
 # that still answers). A chip we did not boot (no stub.second) is left alone.
 park_guard() {
-	local i=0 n
+	local n
 	[ -s /var/run/opendectcell/stub.second ] || return 0
-	while pidof dect-stubd >/dev/null && [ $i -lt 15 ]; do
-		sleep 1
-		i=$((i + 1))
-	done
+	stubd_wait
 	[ -e /var/run/opendectcell/parked ] && return 0
 	n=$(reset_gpio) &&
 	{ [ -d "/sys/class/gpio/gpio$n" ] || echo "$n" > /sys/class/gpio/export; } &&
@@ -638,8 +659,7 @@ baresip_write() {
 		esac
 		config_get_bool v main tls_verify 1
 		echo "sip_verify_server $([ "$v" = 1 ] && echo yes || echo no)"
-		uci_get v tls_cafile '' 'A-Za-z0-9/._-'
-		[ -n "$v" ] && echo "sip_cafile $v"
+		v=$(bs_cafile) && echo "sip_cafile $v"
 		uci_get v jitter '20-160' '0-9-'
 		lo=${v%-*}; hi=${v#*-}
 		echo "audio_jitter_buffer_type adaptive"
@@ -717,6 +737,20 @@ start_cell() {
 		log "cell mode, but not enrolled: run 'enroll' or use Network > DECT"
 }
 
+# A cell's start boots the chip again, so no daemon may be using it. `restart`
+# has stopped it by now; Save & Apply (procd's reload) and a second `start`
+# come here with it running, or crashed and about to be respawned. procd_kill
+# in a subshell: it would clear the service description rc.common has begun.
+cell_stop_running() {
+	( procd_kill opendectcell ) >/dev/null 2>&1
+	stubd_wait || {
+		log "the running dect-stubd did not stop, so the chip cannot be booted again; not starting"
+		return 1
+	}
+	park_guard
+	return 0
+}
+
 start_service() {
 	ui_dir
 	local enabled pin stores options reg wb ov dw ci nocipher="" rw n spare f args="" rt
@@ -737,7 +771,10 @@ start_service() {
 	# daemon runs, so a box that served handsets on its own would still
 	# admit them. Booting the chip afresh empties it (L8); the cell's host
 	# stack then writes one dummy key, so the radio has a key to run on.
-	[ "$role" = cell ] && rm -f /var/run/opendectcell/stub.second
+	if [ "$role" = cell ]; then
+		cell_stop_running || return 1
+		rm -f /var/run/opendectcell/stub.second
+	fi
 	chip_fresh=""
 	load_chip || return 1
 	rm -f /var/run/opendectcell/parked
@@ -756,11 +793,13 @@ start_service() {
 	uci_get stores stores '/etc/opendectcell-sub.*' 'A-Za-z0-9/._*-'
 	# The audio bind (TDM slot mask 0x0002, narrowband bind byte 3) and
 	# the 8 s connection-status poll that Status > DECT's radio figures
-	# come from: the daemon has no defaults for them. The board profile's
-	# audio_opts (the 4050: dcx81) come next, then the user's options, so a
-	# key set there again wins (the daemon takes the last).
+	# come from: the daemon has no defaults for them.
+	# bridgeonly: while baresip does not run (no handset has a line), a
+	# dialled number is refused instead of connected to silence (issue #14).
+	# The board profile's audio_opts (the 4050: dcx81) come next, then the
+	# user's options, so a key set there again wins (the daemon takes the last).
 	config_get options main options ''
-	options="mask=0x0002,codec=3,status=8000${audio_opts:+,$audio_opts}${options:+,$options}"
+	options="mask=0x0002,codec=3,status=8000,bridgeonly${audio_opts:+,$audio_opts}${options:+,$options}"
 	# the bridge sockets belong to baresip's group, when it is not root
 	SIP_USER=$(sip_runas)
 	[ -n "$SIP_USER" ] && options="$options,sockgroup=$SIP_USER"
@@ -855,6 +894,9 @@ start_service() {
 	if baresip_write; then
 		procd_open_instance baresip
 		procd_set_param command "$BARESIP" -f "$BS_DIR"
+		# The command line never changes, so procd compares what is in these: without this, Save & Apply
+		# left baresip running with the old SIP password (issue #13).
+		procd_set_param file "$BS_DIR/accounts" "$BS_DIR/config" "$BS_DIR/lines"
 		[ -n "$SIP_USER" ] && procd_set_param user "$SIP_USER"
 		procd_set_param stdout 1
 		procd_set_param stderr 1
@@ -977,13 +1019,20 @@ cell_leave_config() {
 	[ -x "$CELL" ] && "$CELL" forget
 	uci -q set opendectcell.main.role=base && uci -q commit opendectcell
 	log "cell mode left: the base runs with the handsets it had"
-	# a chip patched with the system's identity goes back to the factory one
+}
+
+# A chip patched with the system's identity goes back to the factory one: the
+# start boots it again. Only after the stop, which needs stub.second to wait
+# for the daemon's park (park_guard).
+cell_leave_restart() {
+	stop
 	rm -f /var/run/opendectcell/stub.second
+	start
 }
 
 cell_leave() {
 	cell_leave_config
-	restart
+	cell_leave_restart
 }
 
 # What LuCI uses. The service restart alone can take 15 seconds and LuCI's call to the box ends after 20 to 30 (the same reason
@@ -991,6 +1040,6 @@ cell_leave() {
 # the role are changed before this returns; the restart follows on its own.
 cell_leave_start() {
 	cell_leave_config
-	( restart ) </dev/null >/dev/null 2>&1 &
+	( cell_leave_restart ) </dev/null >/dev/null 2>&1 &
 	return 0
 }

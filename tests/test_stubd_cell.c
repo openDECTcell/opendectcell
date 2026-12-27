@@ -21,6 +21,7 @@
 
 uint64_t stubd_test_ms = 1000;
 time_t stubd_test_wall = 1793350800;
+int stubd_test_unsync;
 
 void stubd_test_sent(const struct dect_mail *m)
 {

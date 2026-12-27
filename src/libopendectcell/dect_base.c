@@ -1565,8 +1565,18 @@ int dect_base_call_out(struct dect_base *b, int p, uint64_t now)
 	size_t len;
 	char num[DECT_CTL_VAL_MAX];
 
-	if (!b->bridge)
-		return 0;
+	if (!b->bridge) {
+		if (!b->cfg.bridge_only)
+			return 0;
+		/* nobody could carry it: connected here, the user would hear silence (issue #14) */
+		dect_base_log(b, "call: DECT %u dialled, but no SIP side is connected (no line set up, or it is "
+			      "not running) -- released", dect_base_party_slot(b, p));
+		(void)dect_cc_release_reason(cc, DECT_CC_REASON_USER_UNKNOWN);
+		if (p < 0)	/* a call can come and go within one tick: dect_base_nlr_tick() still releases the link */
+			b->main_link.cc_was_busy = 1;
+		dect_base_drain(b, p, now);
+		return 1;
+	}
 	k = dect_cc_keypad(cc, &len);
 	if (len >= sizeof(num))
 		len = sizeof(num) - 1;
@@ -5552,20 +5562,20 @@ static void log_keypad(struct dect_base *b)
 							   : "");
 }
 
-/* -v: the segment's framing and its NWK message (local only: it carries IPUIs). */
-static void log_segment(struct dect_base *b, const struct dect_link_ind *ind)
+/* -v: the segment's framing and its NWK message (local only: it carries IPUIs); who: "reg" the main link, "side". */
+static void log_segment(struct dect_base *b, const char *who, const struct dect_link_ind *ind)
 {
 	char hex[3 * DECT_LAPC_MSG_MAX + 1];
 	size_t i, o = 0;
 
-	dect_base_log(b, "reg: cs in %02x %02x %02x (addr/ctrl/li), lc_rc=%d",
-		      ind->seg_head[0], ind->seg_head[1], ind->seg_head[2],
+	dect_base_log(b, "%s: cs in %02x %02x %02x (addr/ctrl/li), lc_rc=%d",
+		      who, ind->seg_head[0], ind->seg_head[1], ind->seg_head[2],
 		      ind->lc_rc);
 	if (ind->lapc_parse_failed)
-		dect_base_log(b, "reg: lapc parse failed");
+		dect_base_log(b, "%s: lapc parse failed", who);
 	else if (ind->lc_rc > 0)
-		dect_base_log(b, "reg: lapc type=%d ns=%u nr=%u more=%u "
-			      "infolen=%zu", ind->frame.type, ind->frame.ns,
+		dect_base_log(b, "%s: lapc type=%d ns=%u nr=%u more=%u "
+			      "infolen=%zu", who, ind->frame.type, ind->frame.ns,
 			      ind->frame.nr, ind->frame.more,
 			      ind->frame.info_len);
 	if (!ind->nwk_len)
@@ -5573,13 +5583,13 @@ static void log_segment(struct dect_base *b, const struct dect_link_ind *ind)
 	if (!b->cfg.log_raw) {
 		/* the challenges, the lists, the numbers stay out of a log that may be posted */
 		(void)dect_nwk_format_redacted(ind->nwk, ind->nwk_len, hex, sizeof(hex));
-		dect_base_log(b, "reg: nwk in  <-- %s", hex);
+		dect_base_log(b, "%s: nwk in  <-- %s", who, hex);
 		return;
 	}
 	for (i = 0; i < ind->nwk_len && o + 4 < sizeof(hex); i++)
 		o += (size_t)snprintf(hex + o, sizeof(hex) - o, "%02x ",
 				      ind->nwk[i]);
-	dect_base_log(b, "reg: nwk in  <-- %s", hex);
+	dect_base_log(b, "%s: nwk in  <-- %s", who, hex);
 }
 
 /*
@@ -5664,7 +5674,7 @@ static void main_mail(struct dect_base *b, const struct dect_mail *m,
 			      "collision; RE-PRESENTING the {CC-SETUP} now "
 			      "(9.5.2.3), %u left", ml->link.cc.represent_left);
 	if (b->cfg.verbose)
-		log_segment(b, &ind);
+		log_segment(b, "reg", &ind);
 
 	/*
 	 * A handset offering its clock (TS 102 527-3 §7.4.2.2). Our 'Clock
@@ -5732,6 +5742,8 @@ static void side_mail(struct dect_base *b, unsigned k,
 		pump(b, sl);
 		return;
 	}
+	if (b->cfg.verbose)
+		log_segment(b, "side", &ind);
 	side_call(b, k, now);
 	a = sl->link.mm.adopted;
 	dect_base_note_seen(b, &sl->link.mm, now);

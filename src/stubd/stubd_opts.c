@@ -193,6 +193,10 @@ int parse_audio(struct audio_cfg *a, const char *spec)
 			a->dcx81 = 1;
 		else if (eq && klen == 6 && !memcmp(key, "unmute", 6))
 			a->unmute = (uint8_t)v, a->unmute_set = 1;
+		else if (!eq && klen == 10 && !memcmp(key, "bridgeonly", 10))
+			a->bridge_only = 1;
+		else if (!eq && klen == 12 && !memcmp(key, "nobridgeonly", 12))
+			a->bridge_only = 0;
 		else if (!eq && klen == 3 && !memcmp(key, "nlr", 3))
 			a->nlr = 1;
 		else if (!eq && klen == 5 && !memcmp(key, "nonlr", 5))
@@ -607,6 +611,9 @@ void usage(void)
 		"           unmute=N     0x022D {link, N} once a DCX81 path is on\n"
 		"           bindfirst    bind the audio after CALL-PROC, CONNECT once\n"
 		"           it is up (EN 300 175-5 9.3.1.8)\n"
+		"           bridgeonly   refuse a number dialled while no bridge (SIP)\n"
+		"           is connected; default, or nobridgeonly: connect the call\n"
+		"           here, without a far end (bench runs)\n"
 		"           nooverlap    CONNECT a handset's call at once instead of\n"
 		"           SETUP-ACK, digits, then CONNECT dialwait=MS (3000)\n"
 		"           after the last digit\n"

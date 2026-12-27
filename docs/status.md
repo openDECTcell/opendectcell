@@ -81,6 +81,7 @@ the packages on exactly that OpenWrt release; a box on another release needs the
 | Gigaset A540 CAT | CAT-iq (NG-DECT Part 3) | Registration, calls in and out, HD voice, encryption, number and line on the display, SIP calls both ways |
 | Gigaset C430A | GAP / NG-DECT Part 1 | Registration, calls, HD voice, encryption, number. Shows no date and time from the base |
 | Gigaset AS690H | GAP / NG-DECT Part 1 | Registration, calls, HD voice, encryption, number |
+| Gigaset S68H | GAP, HD voice | A user's 7412 (0.3.7, 2026-12-16): registration at the first try with the profile `gigaset`, two calls in with HD voice, encryption and speech both ways, through the test echo (`dect-stubd --bridge-echo`), not SIP. Not tried: calls out, SIP, caller number, calls between handsets |
 | Gigaset SL450 ax | CAT-iq (NG-DECT Part 3) | With its profile `gigaset-sl450ax` (a user's 7520, 2026-12-07, fw 116.076.02): registration, calls in and out, HD voice, caller number. Without the profile it rings silently. Calls between handsets not yet tried |
 | AVM FRITZ!Fon C4 | CAT-iq | Registered and called during development; not tested with this release |
 | Motorola O201 | GAP only, narrowband only (not CAT-iq) | With its profile `motorola-o201` (2026-11-05, a standalone 7412): registration, calls in and out with audio both ways, 3 of 3 calls. It needs the profile: without it incoming calls are refused and outgoing calls are silent. Name display not working (it shows "Externer Anruf"); through the controller on a 7520 (2026-11-09): calls in and out with several handsets ringing from one line, narrowband speech converted to the line's G.722. **Known problem:** after the caller hangs up while it rings, it goes on ringing for 10 to 15 seconds; the release is acknowledged and its call is gone, so it looks like the handset's own ring timer (an extra "alerting off" signal did not help); [handset-compatibility.md](handset-compatibility.md#the-motorola-o201) |
@@ -92,10 +93,11 @@ handsets are very welcome; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Not tested yet
 
-- `tools/dect-fw-extract.py` has been tested on synthetic images only, not yet
-  on a real FRITZ!OS image. If it fails for you, please open an issue.
-- Installing on a freshly flashed box (the development box was set up step
-  by step).
+- `tools/dect-fw-extract.py` on the 7520's FRITZ!OS image. It has found the
+  firmware in the real images of the 7362 SL (2026-11-01) and the 7412 (a
+  user, 2026-12-16). If it fails for you, please open an issue.
+- Installing on a freshly flashed 7520 or 7530 (the development box was set up
+  step by step). A user did it on a 7412 (2026-12-16).
 - Three calls at the same time (the chip has three voice channels; two were
   tested), and more than one SIP call at a time.
 

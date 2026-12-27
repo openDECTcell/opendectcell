@@ -538,6 +538,7 @@ More causes and fixes are in [install.md](install.md#when-something-doesnt-work)
 | VoIP: *failed: 401 Unauthorized* / *403 Forbidden* | User name, login name or password in the profile are wrong |
 | VoIP: *failed* with a timeout | The registrar's address or port is wrong, or a firewall blocks SIP |
 | VoIP: *not running: no handset has a VoIP profile as a line* | Give a handset the profile as *Line 1*, then *Save & Apply* |
+| A handset dials and the call ends at once; Log: "no SIP side is connected" | No handset has a *Line 1*, or the SIP part is not running or still starting (Status > DECT, VoIP): give the handset a profile as *Line 1*, then *Save & Apply* |
 | Cell: *stopped: this cell's certificate expired* | The cell was offline past its certificate's end (or the box's date is wrong: check NTP). Get a new enrollment string from the controller and enrol again |
 | Calls connect but one side hears nothing | NAT: try *NAT traversal for media: STUN* in the profile, or check *Network interface* |
 | A call is not HD | Both ends need G.722: the handset (Status: *G.722, wideband*), the profile's codecs, and the other party's phone |

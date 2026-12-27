@@ -1165,3 +1165,8 @@ appropriate pattern is now available", EN 300 175-5 §7.7.31), once per call. EN
 calls then, and with it plays at once (2 of 2 calls with the indicator on the SETUP-ACK alone, 3 of 3 with SETUP-ACK, CALL-PROC and ALERTING, 0 of 3 on ALERTING alone). Off by default: a host
 that sets nothing, and a handset whose profile does not say so, see no change. Tests: `test_cc.c`, `test_link.c`, `test_base.c`, `test_profile.c`.
 
+**160.** dect_base.h, dect_proto.h, 2026-12-16, from issue #14: **a call nobody can carry is refused.** `struct dect_base_cfg` gains `bridge_only`. With it set, a number
+dialled while no bridge client is connected ends in {CC-RELEASE} with <<RELEASE-REASON>> "user unknown" (0x12), the reason a bridge's `unreachable` gives; internal calls
+are placed first, as before. Off by default: the base then connects such a call itself, as it always did, which bench runs use. dect-stubd has it as `-a bridgeonly`, and
+the service sets it. Also, without a change to the API: `verbose` logs the segments and NWK messages received on a side link, prefixed "side:" (issue #17). Layout change; a host
+that does not set the key sees no change on the air. Tests: `dial-refused.trace`, `test_base.c`.

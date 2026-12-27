@@ -29,7 +29,7 @@ def func(src, name):
 
 with open(INIT, encoding='utf-8') as f:
     src = f.read()
-lib = '\n'.join(func(src, n) for n in ('uci_ok', 'uci_get', 'sip_runas', 'bs_listen_addr', 'bs_peer'))
+lib = '\n'.join(func(src, n) for n in ('uci_ok', 'uci_get', 'sip_runas', 'bs_listen_addr', 'bs_peer', 'bs_cafile'))
 
 STUBS = r'''
 log() { echo "LOG: $*" >&2; }
@@ -72,6 +72,23 @@ out, _ = run('sip_runas', HAVE_USER='1', CFG_sip_port='5062')
 check(out == 'opendectcell', 'a high port is fine: %r' % out)
 check('procd_set_param user "$SIP_USER"' in src and 'sockgroup=$SIP_USER' in src,
       'baresip and the sockets are not set up for the unprivileged user')
+# the CAs for TLS: the option, else the system bundle, else none
+import tempfile
+with tempfile.TemporaryDirectory() as d:
+    bundle = os.path.join(d, 'ca-certificates.crt')
+    own = os.path.join(d, 'own.pem')
+    for f in (bundle, own):
+        open(f, 'w').close()
+    out, _ = run('bs_cafile', CA_BUNDLE=bundle)
+    check(out == bundle, 'no tls_cafile: the system bundle: %r' % out)
+    out, _ = run('bs_cafile', CA_BUNDLE=bundle, CFG_tls_cafile=own)
+    check(out == own, 'tls_cafile wins: %r' % out)
+    out, _ = run('bs_cafile || echo none', CA_BUNDLE=os.path.join(d, 'missing'))
+    check(out == 'none', 'no bundle installed: no sip_cafile line: %r' % out)
+    out, _ = run('bs_cafile || echo none', CA_BUNDLE=bundle, CFG_tls_cafile=os.path.join(d, 'gone.pem'))
+    check(out == 'none', 'a tls_cafile that does not exist: no sip_cafile line: %r' % out)
+check('v=$(bs_cafile) && echo "sip_cafile $v"' in src, 'the baresip config does not use bs_cafile')
+
 # the generated config line is built from the same helpers
 check('echo "sip_listen $(bs_listen_addr "$sipbind"):$v"' in src, 'the baresip config does not use bs_listen_addr')
 check('echo "opendectcell_peers $BS_PEERS"' in src, 'the baresip config does not carry the peers')

@@ -44,6 +44,16 @@ Collect the files for the release: the apks (the architecture-independent `luci-
 `opendectcell-carddav` are identical for both targets: take one copy), the images and manifests, and
 `sha256sum *.apk *sysupgrade* > SHA256SUMS`. Leave out packages for boards the release does not support.
 
+### Two workarounds for OpenWrt 25.12 (December 2026)
+
+| Workaround | Why | Remove it when |
+|---|---|---|
+| `build.sh` also delivers `baresip-mod-mwi` and `baresip-mod-srtp`; they belong in the release next to `opendectcell-baresip` | OpenWrt's 25.12 feed does not have them: libmosquitto fails to build there ([openwrt/packages#31813](https://github.com/openwrt/packages/issues/31813)), so baresip's packaging stops at its mqtt module | `https://downloads.openwrt.org/releases/packages-25.12/<arch>/telephony/` lists both modules for `mips_24kc` and `arm_cortex-a7_neon-vfpv4`. Take them out of [install.md](install.md) too |
+| `images.sh` corrects one line of the ImageBuilder's `Makefile` | the ImageBuilders up to 25.12.6 stop with `openwrt:section (no such package)` when a package has more than one tag | the supported release is newer than 25.12.6 (the script then leaves the `Makefile` alone) |
+
+Do not keep the modules longer than needed: a module installed from a file may stay behind when OpenWrt updates
+baresip.
+
 ## Signing
 
 Users trust `openwrt/opendectcell-signing-key.pem` once (System > Administration > Repo Public Keys); then LuCI's *Upload

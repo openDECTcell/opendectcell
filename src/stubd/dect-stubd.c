@@ -50,6 +50,17 @@ static time_t wall_now(void)
 #endif
 }
 
+/* What the kernel says about its clock; a trace says it itself, so that a test does not depend on the machine. */
+static int kernel_clock(struct timex *tx)
+{
+#ifdef STUBD_TEST
+	tx->status = stubd_test_unsync ? STA_UNSYNC : 0;
+	return 0;
+#else
+	return adjtimex(tx);
+#endif
+}
+
 static int clock_is_trustworthy(time_t now_s, uint8_t mode)
 {
 	struct timex tx;
@@ -65,7 +76,7 @@ static int clock_is_trustworthy(time_t now_s, uint8_t mode)
 	if (mode == TIMESYNC_FORCE)
 		return 1;
 	memset(&tx, 0, sizeof(tx));
-	if (adjtimex(&tx) >= 0 && !(tx.status & STA_UNSYNC))
+	if (kernel_clock(&tx) >= 0 && !(tx.status & STA_UNSYNC))
 		return 1;
 	{
 		struct stat st;
@@ -1194,6 +1205,7 @@ int main(int argc, char **argv)
 	s.base.cfg.dial_wait_ms = s.audio.dial_wait_ms;
 	s.base.cfg.alert_ms = s.audio.alert_ms;
 	s.base.cfg.bind_first = s.audio.bind_first;
+	s.base.cfg.bridge_only = s.audio.bridge_only;
 	s.base.cfg.no_call_status = s.audio.no_call_status;
 	s.base.cfg.all_call_status = s.audio.all_call_status;
 	s.base.cfg.nlr = s.audio.nlr;

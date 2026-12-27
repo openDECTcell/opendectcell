@@ -164,7 +164,7 @@
  * handset). The package's ntp hotplug script keeps CLOCK_NTP_FILE fresh
  * while ntpd reports a stratum; younger than CLOCK_NTP_MAX_S, it counts.
  */
-#define CLOCK_NTP_FILE		"/var/run/opendectcell/time-valid"
+#define CLOCK_NTP_FILE		DECT_RUN_DIR "/time-valid"
 
 #define CLOCK_NTP_MAX_S		(25 * 60)	/* ntpd reports every 11 min */
 
@@ -183,6 +183,7 @@ struct stubd;
 struct dect_mail;
 extern uint64_t stubd_test_ms;
 extern time_t stubd_test_wall;
+extern int stubd_test_unsync;	/* the kernel calls its clock unsynchronised */
 void stubd_test_sent(const struct dect_mail *m);
 int stubd_test_run(struct stubd *s);
 #endif
@@ -875,6 +876,13 @@ struct stubd {
 		/* unmute=N: 0x022D {link, N} once the path is on (mute mode) */
 		uint8_t  unmute;
 		int      unmute_set;
+		/*
+		 * bridgeonly: a number dialled while no bridge client is
+		 * connected is refused. Without it the base connects such a
+		 * call itself, which is what the bench runs want and what a
+		 * user hears as silence (issue #14); the service sets it.
+		 */
+		int      bridge_only;
 		/*
 		 * nocallstatus: no <<CALL-INFORMATION>> call status in our
 		 * answers to a handset's call. By default CONNECT carries

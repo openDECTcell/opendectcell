@@ -8,7 +8,8 @@ guide takes you from a FRITZ!Box running OpenWrt to a handset making calls.
 - **A FRITZ!Box 7520 or 7530 with OpenWrt**, of exactly the version named in
   the release (the kernel module only loads into the kernel it was built
   for). Installing OpenWrt itself is described on the
-  [OpenWrt wiki](https://openwrt.org/toh/avm/avm_fritz_box_7530).
+  [OpenWrt wiki](https://openwrt.org/toh/avm/avm_fritz_box_7530). A 7412
+  works too: see [below](#fritzbox-7412-experimental).
 - **Internet access on the box** while installing.
 - **A PC with Python 3** ([python.org](https://www.python.org/downloads/);
   Linux usually has it) and this repository, or at least the files
@@ -32,6 +33,7 @@ cable.
 | `opendectcell-…_<arch>.apk` | the DECT base: firmware loader, daemon, service | yes |
 | `luci-app-opendectcell-…_all.apk` | web pages: Network > DECT and Status > DECT ([luci-manual.md](luci-manual.md)) | recommended |
 | `opendectcell-baresip-…_<arch>.apk` | SIP: connects the handsets' lines to a SIP provider or telephone system | for phone calls outside the house |
+| `baresip-mod-mwi-…_<arch>.apk`, `baresip-mod-srtp-…_<arch>.apk` | two parts of OpenWrt's SIP program baresip that OpenWrt's own package server does not have at the moment; releases up to 0.3.7 do not include them | with `opendectcell-baresip`, if the release has them |
 
 `<arch>` is `arm_cortex-a7_neon-vfpv4` for the 7520/7530 and
 `mips_24kc` for the 7412. `SHA256SUMS` lists every file's checksum, and
@@ -54,9 +56,28 @@ The 7412 uses its **own** chip firmware, from `FRITZ.Box_7412.137.06.88.image`
 (step 3), under the names the board profile expects:
 `dectfw_firstlevel_441-06.88-7412.hex` and
 `dectfw_secondlevel_441-06.88-7412.hex`. `tools/dect-fw-extract.py` knows both
-stages by their hash and saves them under these names; running it on the 7412
-image has not been tested yet. The 7520's firmware does not drive the 7412's
+stages by their hash and saves them under these names (a user ran it on that
+image on 2026-12-16: both found, and the chip took them at the first attempt). The 7520's firmware does not drive the 7412's
 bus.
+
+**First installation of a 7412 that still runs FRITZ!OS.** This is how a user did it with the 0.3.7 image
+([#27](https://github.com/openDECTcell/opendectcell/issues/27), HWRevision 209, FRITZ!OS 137.06.88); we have not
+repeated it. It replaces FRITZ!OS. The general description is on the
+[OpenWrt wiki](https://openwrt.org/toh/avm/avm_fritz_box_7412).
+
+1. Give the PC the address 192.168.178.2/24 and connect it straight to the box. Get
+   [eva_ramboot.py](https://github.com/openwrt/openwrt/blob/main/scripts/flashing/eva_ramboot.py) and, from OpenWrt's
+   download server, the 7412's `…-avm_fritz7412-initramfs-kernel.bin` of the OpenWrt version the release names.
+2. Switch the box on and, within the first seconds, start OpenWrt from memory:
+   ```sh
+   python3 eva_ramboot.py 192.168.178.1 openwrt-25.12.6-lantiq-xrx200-avm_fritz7412-initramfs-kernel.bin
+   ```
+3. The box now answers on 192.168.1.1 (the PC needs an address there, such as 192.168.1.2/24). Log in with
+   `ssh root@192.168.1.1` and run `fritz_tffs_nand -d /dev/mtd1 -n linux_fs_start`. It should print `0`. If it prints
+   something else, stop and read the wiki page first.
+4. Copy the release's `openwrt-…-avm_fritz7412-squashfs-sysupgrade.bin` to `/tmp` on the box and install it with
+   `sysupgrade -n /tmp/openwrt-…-avm_fritz7412-squashfs-sysupgrade.bin`. This image already contains openDECTcell, so
+   continue with step 3, the chip firmware.
 
 **Unplugging a 7412.** On one tester's 7412 the DECT chip stayed silent after the box was unplugged for a short
 time (the log `/var/run/opendectcell/dect-fwload.log` ends in `upload FAILED ... error -145`, 16 stage 1 attempts and no
@@ -82,6 +103,7 @@ fetches what openDECTcell builds on, such as baresip, from OpenWrt.
 2. Open System > Software and press *Update lists…*.
 3. Press *Upload Package…* and install the files one by one, in this order:
    the kernel module, `opendectcell`, `luci-app-opendectcell`, and for SIP
+   the two `baresip-mod-…` files (if the release has them), then
    `opendectcell-baresip`.
 
 ### On the command line
@@ -103,7 +125,7 @@ apk add ./kmod-opendectcell-*.apk ./opendectcell-[0-9]*.apk ./luci-app-opendectc
 ```
 
 For SIP add `./opendectcell-baresip-*.apk` to the same line (or install it later the
-same way).
+same way), and with it `./baresip-mod-*.apk` if the release has these files.
 
 ## 3. The DECT chip firmware
 

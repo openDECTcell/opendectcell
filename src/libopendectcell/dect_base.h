@@ -407,6 +407,7 @@ struct dect_base_cfg {
 	unsigned dial_wait_ms;	/* the dial pause that ends a number */
 	unsigned alert_ms;	/* ALERTING this long before CONNECT (alertms=) */
 	int      bind_first;	/* the audio bound before CONNECT (bindfirst) */
+	int      bridge_only;	/* no bridge client: refuse an external call, do not connect it here (API 160) */
 	int      no_call_status;	/* no TS 102 527-3 call status at all */
 	int      all_call_status;	/* call status to every handset */
 	int      nlr;	/* the base releases the link after a call */
@@ -999,7 +1000,9 @@ int dect_base_party_line2(const struct dect_base *b, int p);
 /*
  * The handset on link p dialled a number: hand it to the bridge as
  * `call-out` (bridge-interface.md §2.1), the call proceeding. 0: no bridge
- * client, or CC refused; 1: done (busy if the call table is full).
+ * client (the caller connects the call here, for a bench run), or CC
+ * refused; 1: done (busy if the call table is full; released "user unknown"
+ * if there is no bridge client and cfg.bridge_only is set).
  */
 int dect_base_call_out(struct dect_base *b, int p, uint64_t now);
 
