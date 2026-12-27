@@ -1,6 +1,6 @@
 # FRITZ!Box 4050: DECT hardware and port plan
 
-Status: **first version: handsets register; internal calls and SIP calls in and out carry speech (G.722); narrowband handsets and three calls at once not tested** (2026-12-21, §2k, §2l). This document holds only facts from public
+Status: **first version: handsets register; internal calls and SIP calls in and out carry speech (G.722); narrowband calls connect but were silent on the one handset tried (§2m); three calls at once not tested** (2026-12-27, §2k-§2m). This document holds only facts from public
 sources (OpenWrt) and the questions sent to the clean room. Chip facts arrive as `[CR 4050/A-NNNN]`
 answers and are added here in our own words when they come.
 
@@ -498,6 +498,23 @@ facts stay above for a framed session type, should one turn up.
 The cleaned build (17:08) passed an internal call and a short SIP call (about 7 s: 342 frames up,
 332 down, 96 downlink underruns in the first seconds, 0 dropped); the owner heard both as OK.
 
+## 2m. Narrowband speech is silent (open, 2026-12-26)
+
+One FRITZ!Fon, SIP calls dialled by hand, observed on hardware:
+
+| Setting | Codec in {CC-CONNECT} | Slot | Result |
+|---|---|---|---|
+| wideband (default) | G.722 | long throughout | speech audible |
+| `wideband=0` | G.726 | long, then full | the call connects, no speech; the handset keeps its waiting tone |
+
+- **The chip gets no speech:** the TDM speech word stays constant, against about 4000 changes/s in the wideband call.
+- **Tried without effect:** 0 as the last byte of 0x0230 (the vendor's value, [CR 4050/A-0021], kept), 0x022D again
+  after each further long 0x0242, other bind flags and codec values.
+- **Leading explanation, not proven:** when a CONNECT changes the slot type, the vendor's host waits for the handset's
+  {CC-IWU-INFO} with a <<CODEC-LIST>>, answers it with its own and binds the audio again [CR 4050/A-0022 §5, §6].
+  `libopendectcell` does not, and this port does not change the library (AGENTS.md §1b).
+- **Not known:** whether a handset that only speaks narrowband is silent too; none was tried.
+
 ## 3. Questions sent to the clean room
 
 Record: `cleanroom-record-4050/questions/` (outside this repository).
@@ -539,7 +556,7 @@ Record: `cleanroom-record-4050/questions/` (outside this repository).
 | P1 | Firmware uploads and the chip answers (start handshake completes) (**upload passed** 2026-12-16; chip answers only once LPASS drives the clock, see P2) | Q-0002/0003/0004 |
 | P2 | LPASS drives FS/CLK as master; then mails visible on the host-chip bus (**passed** 2026-12-16: valid 0xAA mails in RX slot 0, §2f) | Q-0005/0006/0010/0011, new kernel transport |
 | P3 | Mail set confirmed compatible, or the gap documented in an issue (contact and status mails match the 441 set, §2g; `dect-stubd` holds the link on `/dev/dect0`, §2h; radio bring-up and park not yet tried) | Q-0007 |
-| P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) (**passed for one box** 2026-12-21: two handsets register; internal calls and SIP calls in and out carry G.722 speech, §2k-§2l. Open: narrowband handsets, three calls at once) | P1-P3 |
+| P4 onward | The existing G3-G7 of `ROADMAP.md` (radio, registration, calls) (**passed for one box** 2026-12-21: two handsets register; internal calls and SIP calls in and out carry G.722 speech, §2k-§2l. Open: narrowband speech, §2m; three calls at once) | P1-P3 |
 
 Decision point after P0: if the DCX81 firmware does **not** speak the 441 mail protocol, the port
 needs a second chip-interface layer in `dect-stubd`; that has to be agreed with the maintainers
