@@ -34,7 +34,7 @@ written = set(re.findall(r'>>?\s*"\$BS_DIR/(\w+)"', src))
 check({'accounts', 'config', 'lines'} <= written, 'the files for baresip were found: %s' % sorted(written))
 check(written == declared, 'written %s, declared to procd %s' % (sorted(written), sorted(declared)))
 
-opts = re.search(r'^\s*options="(mask=[^$]*)\$\{options', src, re.M)
+opts = re.search(r'^\s*options="(mask=[^$]*)\$\{(?:audio_opts|options)', src, re.M)
 check(opts and 'bridgeonly' in opts.group(1).split(','), 'the service passes bridgeonly, before the user\'s options')
 
 if failed:
