@@ -29,7 +29,7 @@ The page does **not** read an AVM image in the browser: the user runs the extrac
 - `/usr/share/opendectcell/firmware.sh install <role> <file>` (the package `opendectcell`) takes it from there: it accepts only that path (no `..`, no symlink), takes the destination name from the board profile or the `first`/`second` options, never from the browser, and checks the SHA-256. Wrong build for the board, unknown build, or a known build under another build's name (the name decides the chip RAM addresses the daemon uses) are refused, and the old file stays. With `fw_allow_unverified` it lets them in, as the init script lets them run. A good file is written to `.<name>.new` with mode 0600 and moved into place.
 - A new file takes effect at the next chip boot, not at once.
 - ACL: `luci-app-opendectcell` may run only `firmware.sh status`, `install first|second` of the one upload file each, `delete first|second`, write `/var/run/opendectcell-ui/opendectcell-fw-upload.*` and use `cgi-io` upload.
-- The hash table is kept in three places: this script, the init script (hashes) and `tools/dect-fw-extract.py` (hashes and names). `tests/test_firmware_sh.py` (in `make check`) fails if they drift. The 7362 SL's builds are in all three since 2026-11-01: its second stage as `dectfw_secondlevel_441-07.18-7362sl.hex`, its first stage (the 7412's file) under the 7412's name.
+- The hash table is kept in three places: this script, the init script (hashes) and `tools/dect-fw-extract.py` (hashes and names). `tests/test_firmware_sh.py` (in `make check`) fails if they drift. The 7362 SL's builds are in all three since 2026-11-01: its second stage as `dectfw_secondlevel_441-07.18-7362sl.hex`, its first stage (the 7412's file) under the 7412's name. The 4050's two DCX81 builds (08.51) followed on 2026-12-16, under the names of its board profile; the extractor has not been run on the 4050 image yet.
 - Tested: the script, under dash and busybox ash, against a scratch folder, board profile and `uci`. **Not yet tested on a box:** the browser side (file picker, `cgi-upload` and its ACL, the table, delete) and the extractor on a real image.
 
 ## 3. Storage on the box and upgrades
@@ -48,6 +48,7 @@ Our protocol knowledge belongs to one specific STUB build per model, so the prof
 | 7362 SL | `FRITZ.Box_7362_SL-07.18.image` | `8aae3b5e3450fd2c9999e003068e786096c11d8ef53f7d47c25cebd057a797d3` |
 | 7520 | `FRITZ.Box_7520-08.25.image` | `7cac33c72b2222468f34033a15c35487aa35062265ab0013bb480068ebab7b31` |
 | 7520 | `FRITZ.Box_7520-07.56.image` | `9bdb332678f981d83ac31cf1b68c489ab9c979e2ac601d18b81bb802f16d0d20` |
+| 4050 (draft) | `FRITZ.Box_4050-08.51.image` [CR 4050/A-0002] | `a4ff5039a58119b5af80f1afd6ab037437f3f4e29f972e98263d3976b57b1132` (first stage `219792bd7257a577f208f34cb6e414a8d6b5bd6336016939d2a845c3428e2ed5`) |
 
 For developers, the UCI option `fw_allow_unverified` lets an unknown build through, with a warning in the log.
 

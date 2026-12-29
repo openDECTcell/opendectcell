@@ -19,6 +19,7 @@ target gets one or the other, never both.
 | [opendectcell_pcm.c](opendectcell_pcm.c) | The PCM/TDM path through the IPQ4019 audio block (ADSS): clocks, pins, TDM slave setup, MBOX DMA rings, receive and transmit, the stepwise bring-up | 7520 / 7530 |
 | [opendectcell_pcm.h](opendectcell_pcm.h) | Interface between the two files above: `struct dect_pcm_board` (physical addresses, IRQ, pins) and the `dect_pcm_*` functions | 7520 / 7530 |
 | [opendectcell_lantiq.c](opendectcell_lantiq.c) | Module entry, board table, `/dev/dect0` for reset and boot strap only; no audio | 7412, 7362 SL (Lantiq VR9) |
+| [opendectcell_ipq50xx.c](opendectcell_ipq50xx.c) | Module entry, board table, `/dev/dect0` for the chip reset (the DCX81 has no strap); LPASS bring-up as TDM master in debugfs (`opendectcell/tdm`, `opendectcell/pins`) and the interface DMA, polled: RX into `opendectcell/rx`, TX with the control bytes queued in `opendectcell/txq` (`capture <ms> [tx=<slot>] [delay=<ms>]`, `fill <hex>`); the PCM ioctls, `read()`, `write()` and `poll()` of `/dev/dect0` as on the 7520 (fixed 8 slots, 32 frames per block, 1 ms hrtimer instead of the interrupt; transmit template 0xFFFF in slot 0, 0x0000 elsewhere). Build with `OPENDECTCELL_IPQ50XX=1` | 4050 (IPQ5018), draft |
 | [include/uapi/opendectcell.h](include/uapi/opendectcell.h) | The userspace interface of `/dev/dect0`: ioctl numbers, structures, block format | all |
 | [include/uapi/ssc_pcm.h](include/uapi/ssc_pcm.h) | A copy of the uapi of `kmod-lantiq-ssc-pcm` (`/dev/ssc-pcm0`, version 3), which `dect-stubd` uses on the 7412. Not ours to change here | 7412 |
 
@@ -39,6 +40,7 @@ Userspace never sees GPIO numbers or register addresses.
 |---|---|---|---|---|
 | `avm,fritzbox-7530` (also the 7520) | `opendectcell_ipq40xx.c` | `ipq40xx-tdm` | reset GPIO 40, strap GPIO 16 (UART RX), PCM pins GPIO 20-27 | this module (`opendectcell_pcm.c`) |
 | `avm,fritz7412` | `opendectcell_lantiq.c` | `none` | reset GPIO 33; GPIO 7 (PCM clock enable) held high from load to unload; a strap line (GPIO 8) is in the table but the board profile sets `strap=0`, so it is not used | `kmod-lantiq-ssc-pcm`, `/dev/ssc-pcm0` |
+| `avm,fritzbox-4050` | `opendectcell_ipq50xx.c` | `none` | reset GPIO 44 (low = reset); the load UART `ttyMSM1` (GPIO 11/12) comes from the image's device tree | not yet (LPASS PCM) |
 | `avm,fritz7362sl` | `opendectcell_lantiq.c` | `none` | reset GPIO 30, strap on GPIO 11 (the USIF RX pin, handed back afterwards) | `kmod-lantiq-tdm-pcm`, `/dev/tdm-pcm0` |
 
 The GPIO numbers come from the tables in the two `.c` files. The device node

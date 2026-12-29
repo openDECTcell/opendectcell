@@ -751,8 +751,26 @@ static int run_loop(struct stubd *s, unsigned int fpb, unsigned int run_seconds)
 				       "wire %llu ms after queueing\n",
 				       (unsigned long long)(drained_at -
 							    park_at));
+				/*
+				 * Mails on the wire are a park only if the
+				 * chip still reads them: a STUB that has
+				 * gone silent (the session is down) may go
+				 * on transmitting. No record then, so the
+				 * stop holds the chip in reset (park_guard).
+				 * 4050, 2026-12-21: silent since a call's
+				 * audio connect, "parked" all the same.
+				 */
 				if (!park_check_start(s, now)) {
-					park_record("sent");
+					if (s->sess.state == DECT_SESS_UP)
+						park_record("sent");
+					else
+						printf("reg: PARK NOT CONFIRMED -- "
+						       "the chip has answered "
+						       "nothing for %llu ms; "
+						       "not recorded, the stop "
+						       "holds it in reset\n",
+						       (unsigned long long)(now -
+							s->sess.last_rx_ms));
 					break;
 				}
 			}
@@ -1438,6 +1456,11 @@ int main(int argc, char **argv)
 		perror(dev);
 		return 1;
 	}
+	/* Before the control-slot search: its contact bursts use them too. */
+	if (s.audio.have_tx_idle)
+		s.tx_idle = s.audio.tx_idle;
+	if (s.audio.have_voice_idle)
+		s.tx_voice_idle = s.audio.tx_voice_idle;
 	if (bring_up(&s, &cfg))
 		goto out;
 	fpb = cfg.frames_per_block;
@@ -1577,10 +1600,6 @@ int main(int argc, char **argv)
 			       s.audio.play_len,
 			       (double)s.audio.play_len / 8000.0);
 	}
-	if (s.audio.have_tx_idle)
-		s.tx_idle = s.audio.tx_idle;
-	if (s.audio.have_voice_idle)
-		s.tx_voice_idle = s.audio.tx_voice_idle;
 	if (s.do_register)
 		s.rand_fd = open("/dev/urandom", O_RDONLY);
 	if (s.voice_path) {

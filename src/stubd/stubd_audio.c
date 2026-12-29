@@ -168,7 +168,15 @@ void ab_frame(struct ab_lane *l, uint8_t *fr, unsigned int w,
 			uint32_t v = (uint32_t)src[0] |
 				     ((uint32_t)src[1] << 8);
 
-			if (v == l->rx_prev) {
+			if (l->up_phase && l->locked) {
+				/* the word's second frame [ab_lane up_phase] */
+				if (v != l->rx_prev && l->rx_ph)
+					l->rx_ph = 0;	/* a word began: re-align */
+				else
+					l->rx_ph ^= 1;
+				if (l->rx_ph)
+					ab_up(l, src);
+			} else if (v == l->rx_prev) {
 				if (++l->rx_run == 2u && lane_word_live(v))
 					ab_up(l, src);
 			} else {
@@ -178,6 +186,7 @@ void ab_frame(struct ab_lane *l, uint8_t *fr, unsigned int w,
 				    lane_word_live(l->rx_prev)) {
 					l->locked = 1;
 					l->phase = 0;
+					l->rx_ph = 0;	/* this frame starts a word */
 				}
 			}
 			l->rx_prev = v;
@@ -678,6 +687,7 @@ void ab_tick(struct stubd *s, uint64_t now)
 		l->cfd = -1;
 		l->call = b->id;
 		l->wideband = wb;
+		l->up_phase = s->audio.dcx81;
 		l->rx_prev = 0xFFFFFFFFu;
 		dect_g722_init(&l->enc);
 		dect_g722_init(&l->dec);

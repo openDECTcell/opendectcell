@@ -3,6 +3,8 @@ ifneq ($(KERNELRELEASE),)
 obj-m += opendectcell.o
 ifdef OPENDECTCELL_LANTIQ
 opendectcell-y := opendectcell_lantiq.o
+else ifdef OPENDECTCELL_IPQ50XX
+opendectcell-y := opendectcell_ipq50xx.o
 else
 opendectcell-y := opendectcell_ipq40xx.o opendectcell_pcm.o
 endif

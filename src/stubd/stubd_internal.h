@@ -342,6 +342,14 @@ struct ab_lane {
 	uint32_t rx_prev;
 	unsigned rx_run;
 	int      phase, locked, primed;
+	/*
+	 * upphase (-a dcx81): a wideband uplink taken by phase, the second
+	 * frame of each two-frame word once locked, rather than by two equal
+	 * live frames. The equality rule merges repeated words and drops
+	 * 0x0000/0xFEFE/0xFFFF octet pairs; on the 4050 it lost about a
+	 * quarter of the uplink.
+	 */
+	int      up_phase, rx_ph;
 	uint32_t underruns, dropped, frames_up, frames_down;
 	/*
 	 * How loud each direction was, for the log at the end of a call: the frames that carried signal
@@ -858,6 +866,17 @@ struct stubd {
 		unsigned alert_ms;
 		int      bind_first;
 		/*
+		 * dcx81: the DCX81 STUB's audio mails [CR 4050/A-0012,
+		 * A-0013]. The 0x0230 master byte is the wideband flag (1 for a G.722
+		 * call), no 0x022D follows the bind (on the DCX81 it is a
+		 * mute-mode mail, never part of the connect), and 0x0233
+		 * carries the link alone. Set by the 4050's board profile.
+		 */
+		int      dcx81;
+		/* unmute=N: 0x022D {link, N} once the path is on (mute mode) */
+		uint8_t  unmute;
+		int      unmute_set;
+		/*
 		 * bridgeonly: a number dialled while no bridge client is
 		 * connected is refused. Without it the base connects such a
 		 * call itself, which is what the bench runs want and what a
@@ -1208,8 +1227,9 @@ struct sub_record {
 /*
  * The park done, for the service's stop (opendectcell.init, park_guard): read
  * back on the chip, or, for a build we cannot read back, the park mails on
- * the wire. Without this file the stop holds the chip in reset: the daemon
- * crashed, was killed, or the chip said the radio is still on.
+ * the wire to a chip that still answers (session up). Without this file the
+ * stop holds the chip in reset: the daemon crashed, was killed, the chip said
+ * the radio is still on, or it had gone silent.
  */
 #define PARK_RECORD		DECT_RUN_DIR "/parked"
 

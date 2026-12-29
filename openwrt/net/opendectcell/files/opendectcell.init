@@ -51,9 +51,12 @@ dect_load_profile() {
 }
 dect_load_profile
 
-# The daemon's PCM device and frame size, where the profile names them;
-# otherwise the openDECTcell module's /dev/dect0 and its default frame.
-PCM_ARGS="${pcm_dev:+-d $pcm_dev}${pcm_slots:+ -c $pcm_slots}"
+# The daemon's PCM device, frame size, transmit filler and control slot, where
+# the profile names them; otherwise the openDECTcell module's /dev/dect0, its
+# default frame, 0xFF and the control-slot search. A board with a fixed
+# control slot (pcm_ctrl_slot) skips the search: on a running 4050 STUB it
+# could lock onto a late answer in the wrong slot (2026-12-21).
+PCM_ARGS="${pcm_dev:+-d $pcm_dev}${pcm_slots:+ -c $pcm_slots}${pcm_txidle:+ -a txidle=$pcm_txidle}${pcm_ctrl_slot:+ -T $pcm_ctrl_slot -R $pcm_ctrl_slot}"
 
 # A random registration PIN of pin_length digits: 8 (the most GAP allows),
 # 6 or 4. The package's uci-defaults script makes one at install; this is
@@ -75,6 +78,8 @@ KNOWN_FW="
 72f8e27a0d01c301a05a8b373a71887af882a6cebcb1a30bd4a435580e1045f2
 4fabee65d07a3214f9083de81ae54089f01bbfccb4cdbb672f37487a09cdfaa6
 8aae3b5e3450fd2c9999e003068e786096c11d8ef53f7d47c25cebd057a797d3
+219792bd7257a577f208f34cb6e414a8d6b5bd6336016939d2a845c3428e2ed5
+a4ff5039a58119b5af80f1afd6ab037437f3f4e29f972e98263d3976b57b1132
 "
 
 fw_known() {
@@ -354,8 +359,8 @@ stubd_wait() {
 # so nothing transmits whatever the daemon left behind: a crash, a kill
 # after term_timeout, a park the chip read back as not done. The daemon
 # writes /var/run/opendectcell/parked when the park is done (read back, or for
-# a STUB build it cannot read back, the park mails on the wire). A chip we
-# did not boot (no stub.second) is left alone.
+# a STUB build it cannot read back, the park mails on the wire to a chip
+# that still answers). A chip we did not boot (no stub.second) is left alone.
 park_guard() {
 	local n
 	[ -s /var/run/opendectcell/stub.second ] || return 0
@@ -788,12 +793,13 @@ start_service() {
 	uci_get stores stores '/etc/opendectcell-sub.*' 'A-Za-z0-9/._*-'
 	# The audio bind (TDM slot mask 0x0002, narrowband bind byte 3) and
 	# the 8 s connection-status poll that Status > DECT's radio figures
-	# come from: the daemon has no defaults for them. The user's options
-	# follow, so a key set there again wins (the daemon takes the last).
+	# come from: the daemon has no defaults for them.
 	# bridgeonly: while baresip does not run (no handset has a line), a
 	# dialled number is refused instead of connected to silence (issue #14).
+	# The board profile's audio_opts (the 4050: dcx81) come next, then the
+	# user's options, so a key set there again wins (the daemon takes the last).
 	config_get options main options ''
-	options="mask=0x0002,codec=3,status=8000,bridgeonly${options:+,$options}"
+	options="mask=0x0002,codec=3,status=8000,bridgeonly${audio_opts:+,$audio_opts}${options:+,$options}"
 	# the bridge sockets belong to baresip's group, when it is not root
 	SIP_USER=$(sip_runas)
 	[ -n "$SIP_USER" ] && options="$options,sockgroup=$SIP_USER"

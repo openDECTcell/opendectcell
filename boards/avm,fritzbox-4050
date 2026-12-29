@@ -1,0 +1,63 @@
+# openDECTcell board profile: AVM FRITZ!Box 4050 (IPQ5018, DSPG DCX81). DRAFT, NOT WORKING.
+# Installed as /usr/share/opendectcell/boards/avm,fritzbox-4050 by the package opendectcell
+# on qualcommax/ipq50xx.
+# Keys: see docs/hardware-abstraction.md section 4. Sources and status of every value:
+# docs/models/4050-DECT-analysis.md. TODO values wait for hardware tests; do not guess them.
+
+name="FRITZ!Box 4050"
+# LPASS PCM block of the IPQ5018 [CR 4050/A-0005/0011]; the host is TDM master
+# [CR 4050/A-0010]. /dev/dect0 of kernel/opendectcell_ipq50xx.c (draft).
+transport=ipq50xx-lpass
+
+# FRITZ!OS 08.51 builds [CR 4050/A-0002]. The names keep "DCX81" (family) and "_fast"
+# (stage-2 baud 460800); the suffix marks the build, since dect-stubd keys on the name.
+fw_family=DCX81
+fw_firstlevel=dectfw_firstlevel_DCX81_fast-08.51-4050.hex
+fw_secondlevel=dectfw_secondlevel_DCX81-08.51-4050.hex
+fw_firstlevel_sha256=219792bd7257a577f208f34cb6e414a8d6b5bd6336016939d2a845c3428e2ed5
+fw_secondlevel_sha256=a4ff5039a58119b5af80f1afd6ab037437f3f4e29f972e98263d3976b57b1132
+
+# Mode word of the stock start script [CR 4050/A-0002/0003].
+dect_mode=0x120
+
+# The DCX81 has no boot-mode strap [CR 4050/A-0003/0004].
+strap=0
+
+# Firmware-load UART: serial@78b0000 on GPIO 11 (TX) / 12 (RX) [CR 4050/A-0003].
+# Disabled in OpenWrt's DTS: the kernel module has to enable it (see the model doc).
+uart=/dev/ttyMSM1
+uart_is_console=0
+
+# Chip reset: GPIO 44, low = reset [CR 4050/A-0004]; also in the kernel board table.
+reset_chip=1000000.pinctrl
+reset_line=44
+
+# DECT LED: bit 3 of the 74HC595 (OpenWrt DTS), observed 2026-12-15.
+led_path=/sys/class/leds/green:dect/brightness
+
+# Factory DECT record: prom config type 1 in "urlader" (OpenWrt mtd0) at 0x480000,
+# observed 2026-12-15 from chosen/wlan_dect_configs; header 02 01 00 0b [CR 4050/A-0008].
+factory_mtd=/dev/mtd0
+factory_offset=0x480000
+rfpi_fallback=maca
+
+# PCM link: 8 slots x 16 bit; control slot 0 both ways, loop-back slot 5, found by
+# dect-stubd's search (observed 2026-12-16, model doc §2f/§2g). The other slots must
+# idle at 0x00: with 0xFF the STUB stays silent. Voice slots: not yet known.
+pcm_slots=8
+pcm_txidle=0x00
+# Control slot 0 both ways, fixed (§2f/§2g): dect-stubd skips its search, which on a
+# restart found a late answer in slot 2 (model doc §2k).
+pcm_ctrl_slot=0
+
+# The DCX81 STUB's audio mails [CR 4050/A-0012]: wideband flag in 0x0230,
+# no 0x022D after the bind, 0x0233 with the link only (dect-stubd -a dcx81).
+# voiceidle=0x00: the voice slots idle at 0x00 during a call, as pcm_txidle;
+# with the default 0xFF the STUB fell silent at every bind (model doc §2l).
+# toneword=1, lane2=2:2: PCM slot n is TDM word n (mask 0x0002 on word 1, 0x0004
+# on word 2), measured 2026-12-21. unmute=0: 0x022D {link, 00} once the path is
+# on, without it the STUB sends no speech. No 0x0250 framing sync: a handset
+# call is an unframed G.722 stream (model doc §2l).
+audio_opts=dcx81,voiceidle=0x00,toneword=1,lane2=2:2,unmute=0
+
+max_calls=3                     # unverified for the DCX81

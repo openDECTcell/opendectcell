@@ -189,6 +189,10 @@ int parse_audio(struct audio_cfg *a, const char *spec)
 			a->alert_ms = (unsigned)v;
 		else if (!eq && klen == 9 && !memcmp(key, "bindfirst", 9))
 			a->bind_first = 1;
+		else if (!eq && klen == 5 && !memcmp(key, "dcx81", 5))
+			a->dcx81 = 1;
+		else if (eq && klen == 6 && !memcmp(key, "unmute", 6))
+			a->unmute = (uint8_t)v, a->unmute_set = 1;
 		else if (!eq && klen == 10 && !memcmp(key, "bridgeonly", 10))
 			a->bridge_only = 1;
 		else if (!eq && klen == 12 && !memcmp(key, "nobridgeonly", 12))
@@ -601,6 +605,10 @@ void usage(void)
 		"           allcallstatus call status to every handset, not only to\n"
 		"           those reporting NG-DECT Part 3 (the default since API 34)\n"
 		"           alertms=N    ALERTING after CALL-PROC, CONNECT N ms later\n"
+		"           dcx81        the DCX81 STUB's audio mails: wideband flag in\n"
+		"                        0x0230, no 0x022D in the connect, 0x0233 with\n"
+		"                        the link only, the wideband uplink by phase\n"
+		"           unmute=N     0x022D {link, N} once a DCX81 path is on\n"
 		"           bindfirst    bind the audio after CALL-PROC, CONNECT once\n"
 		"           it is up (EN 300 175-5 9.3.1.8)\n"
 		"           bridgeonly   refuse a number dialled while no bridge (SIP)\n"

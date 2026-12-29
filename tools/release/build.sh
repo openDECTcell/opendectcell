@@ -6,6 +6,8 @@
 #
 #   tools/release/build.sh ipq40xx/generic OUTDIR   # FRITZ!Box 7520/7530
 #   tools/release/build.sh lantiq/xrx200 OUTDIR     # FRITZ!Box 7412
+#   tools/release/build.sh qualcommax/ipq50xx OUTDIR # FRITZ!Box 4050 (draft; its kernel
+#                                                    # support is not in an OpenWrt release yet)
 #
 # The SDK is downloaded once into build/release (or $CACHE) and checked
 # against OpenWrt's sha256sums. OUTDIR gets the .apk files, named with
@@ -52,6 +54,7 @@ packages="$packages baresip-mod-mwi baresip-mod-srtp"
 case $target in
 ipq40xx/*) packages="$packages kmod-opendectcell-ipq40xx" ;;
 lantiq/*) packages="$packages kmod-opendectcell-lantiq" ;;
+qualcommax/ipq50xx) packages="$packages kmod-opendectcell-ipq50xx" ;;
 *) echo "no openDECTcell kernel module for $target" >&2; exit 1 ;;
 esac
 # The Lantiq transports live in their own repositories: lantiq-ssc-pcm

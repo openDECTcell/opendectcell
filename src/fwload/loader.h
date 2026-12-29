@@ -60,7 +60,30 @@ int fwl_stage1_slow(unsigned mode_word, unsigned attempt);
 struct fwl_params {
 	unsigned mode_word;     /* the loader mode value-style value, e.g. 0x105 */
 	unsigned stage2_baud;   /* from fwl_stage2_baud() */
+	/*
+	 * DCX81 family (doc §4): stage 1 waits for the ROM banner instead of
+	 * STX, and the strap is never driven. 0 keeps the 441 protocol.
+	 */
+	int dcx81;
 };
+
+struct fwl_result;
+
+/* DCX81 stage 1 (doc §4). */
+#define FWL_DCX81_BANNER      "HELLO DCX81"
+#define FWL_DCX81_CHAR_TIMEOUT 30   /* ms per banner character */
+#define FWL_DCX81_TIMEOUTS     5    /* silent reads before giving up */
+#define FWL_DCX81_NOISE        3    /* other characters tolerated */
+
+/*
+ * DCX81 stage 1 on a freshly reset link: wait for the banner, send the
+ * upload command, the 32-bit length and the first-level data (no
+ * checksum, no answer). `img` is a first-level image from
+ * fwi_build_firstlevel(); its trailing XOR byte is not sent.
+ * Return 0, -ETIMEDOUT (no banner: reset and retry) or an I/O error.
+ */
+int fwl_stage1_dcx81(const struct fwl_io *io, const struct fwi_image *img,
+		     struct fwl_result *res);
 
 struct fwl_result {
 	unsigned rounds;          /* full two-stage rounds used */

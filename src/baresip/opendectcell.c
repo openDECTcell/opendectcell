@@ -61,6 +61,30 @@
 #include <re.h>
 #include <rem.h>
 #include <baresip.h>
+
+/*
+ * baresip 4.x (OpenWrt snapshot: 4.9.0) renamed the event type and its
+ * values: enum ua_event / UA_EVENT_* became enum bevent_ev / BEVENT_*, the
+ * handler and its accessors unchanged. They are enum constants, not macros,
+ * so the build tells us which header it has (ODC_BEVENT_EV: the OpenWrt
+ * Makefile and the baresip-mod target grep it for "enum bevent_ev").
+ */
+#ifdef ODC_BEVENT_EV
+#define ua_event			bevent_ev
+#define UA_EVENT_REGISTERING		BEVENT_REGISTERING
+#define UA_EVENT_REGISTER_OK		BEVENT_REGISTER_OK
+#define UA_EVENT_REGISTER_FAIL		BEVENT_REGISTER_FAIL
+#define UA_EVENT_UNREGISTERING		BEVENT_UNREGISTERING
+#define UA_EVENT_SIPSESS_CONN		BEVENT_SIPSESS_CONN
+#define UA_EVENT_MWI_NOTIFY		BEVENT_MWI_NOTIFY
+#define UA_EVENT_CALL_INCOMING		BEVENT_CALL_INCOMING
+#define UA_EVENT_CALL_REMOTE_SDP	BEVENT_CALL_REMOTE_SDP
+#define UA_EVENT_CALL_RINGING		BEVENT_CALL_RINGING
+#define UA_EVENT_CALL_PROGRESS		BEVENT_CALL_PROGRESS
+#define UA_EVENT_CALL_ESTABLISHED	BEVENT_CALL_ESTABLISHED
+#define UA_EVENT_CALL_CLOSED		BEVENT_CALL_CLOSED
+#endif
+
 #include "dect_ctl.h"
 #include "dect_clip.h"
 #include "peers.h"

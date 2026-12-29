@@ -48,6 +48,13 @@ KNOWN = {
     '8aae3b5e3450fd2c9999e003068e786096c11d8ef53f7d47c25cebd057a797d3':
         ('7362 SL', '07.18', 'second stage',
          'dectfw_secondlevel_441-07.18-7362sl.hex'),
+    # the 4050's DCX81 builds [CR 4050/A-0002]; draft port, kernel/README.md
+    '219792bd7257a577f208f34cb6e414a8d6b5bd6336016939d2a845c3428e2ed5':
+        ('4050', '08.51', 'first stage',
+         'dectfw_firstlevel_DCX81_fast-08.51-4050.hex'),
+    'a4ff5039a58119b5af80f1afd6ab037437f3f4e29f972e98263d3976b57b1132':
+        ('4050', '08.51', 'second stage',
+         'dectfw_secondlevel_DCX81-08.51-4050.hex'),
 }
 
 SQFS_MAGICS = (b'hsqs', b'sqsh')     # little- and big-endian SquashFS 4
