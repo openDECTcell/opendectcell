@@ -65,9 +65,9 @@ ctl remote-released call=1 reason=normal
 ev ok verb=remote-released call=1
 fp 03 4d
 mail 0233 01 01
-mail 0202 01
 tick 200
 pp 83 5a
+mail 0202 01
 tick 500
 down
 tick 1000

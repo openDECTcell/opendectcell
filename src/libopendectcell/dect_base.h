@@ -292,6 +292,7 @@ struct dect_base_link {
 	int      nlr_armed;		/* a call ended, release pending */
 	int      nlr_lia;		/* ... and it was list access: DISC first */
 	uint64_t nlr_disc_at;		/* ... DISC queued at, 0 = not yet */
+	uint64_t nlr_com_by;		/* ... wait for {CC-RELEASE-COM} until */
 };
 
 /*
@@ -1297,7 +1298,15 @@ void dect_base_lists_tick(struct dect_base *b, uint64_t now);
  * <link>` [CR A-0127]. The chip's 0x0201 then runs the usual release
  * path. A new call before that disarms it; a profile with
  * lce.release_after_call = no keeps the link (S3u).
+ *
+ * When the base ended the call, its {CC-RELEASE} is acknowledged before the
+ * handset has sent the {CC-RELEASE-COM}: the link stays for that answer, at
+ * most DECT_BASE_NLR_COM_MS. Without the wait a FRITZ!Fon C6 opened a new
+ * link only to send it, and held that link. When another connection takes
+ * the main link meanwhile (dect_base_conn_up(), dect_base_side_promote()),
+ * the old link is released at once.
  */
+#define DECT_BASE_NLR_COM_MS	1000u
 void dect_base_nlr_tick(struct dect_base *b, uint64_t now);
 
 /*
@@ -1459,7 +1468,8 @@ int dect_base_side_start(struct dect_base *b, uint8_t handle);
 /*
  * Swap side link k with the main link: the ring target answered our page
  * there while the main link carries another handset that is not in a call
- * nor enrolling. Both are C-plane state only, so the swap is a copy. 1
+ * nor enrolling. Both are C-plane state only, so the swap is a copy. The
+ * old main link is released if its release after a call was pending. 1
  * when promoted (the SETUP is then queued on the new main link).
  */
 int dect_base_side_promote(struct dect_base *b, unsigned k,
