@@ -13,6 +13,7 @@ firmware-image code (`src/fwload/`) and a few packaging scripts.
 | `make check` | Builds every C test into `build/` and runs it, then runs the four Python tests. Stops at the first failing test. This is what CI runs |
 | `make build/test_cc && build/test_cc` | One test only (any name from the table below) |
 | `make check-cell MBEDTLS=<prefix>` | The cell link: `test_srtp` and `test_cell_link.py`. Needs mbedTLS 3.6 headers and libraries and Python's `cryptography`; not part of `make check` or CI |
+| `make check-g722-stl STL=/path/to/STL` | Compares mode-1 encoding and decoding with the speech files in a local [ITU-T G.191 STL checkout](https://github.com/openitu/STL/tree/cbacae95828179f1238967608e1b91cd515a0261/src/g722/test_data). Omitting `STL` skips this check. |
 | `make cross` | Does not run tests. Builds the ARM binaries `dect-fwload`, `dect-pcmcap` and `dect-stubd` for the 7520 into `build/*.arm` with the OpenWrt SDK (`-Werror`, so it is also a compile check against the target toolchain). Looks for an `openwrt-sdk-25.12.5-ipq40xx-*` directory; set `SDK=` otherwise |
 
 Run `make` from the repository root: `test_trace` and `test_stubd` open
@@ -27,8 +28,8 @@ apply to the tests, so a warning fails the build.
 
 ## Test files
 
-All `test_*.c` files include [check.h](check.h) and are listed in `TESTS` in the
-[top-level Makefile](../Makefile) (except `test_srtp.c`).
+The default C tests use [check.h](check.h) and are listed in `TESTS` in the
+[top-level Makefile](../Makefile). The cell and STL checks have separate targets.
 
 | File | Covers |
 |---|---|
@@ -36,7 +37,8 @@ All `test_*.c` files include [check.h](check.h) and are listed in `TESTS` in the
 | `test_mail.c` | `dect_mail.c`: mail framing and checksums, [../docs/stub-pcm-control-channel.md](../docs/stub-pcm-control-channel.md) |
 | `test_session.c` | `dect_session.c`: contact handshake and liveness watchdog, fake clock |
 | `test_audio.c` | `dect_audio.c`: A-law round trip, tone analysis |
-| `test_g722.c` | `dect_g722.c`: G.722 encoder and decoder (conformance against ffmpeg is the separate `tools/g722-crosscheck.sh`) |
+| `test_g722.c` | G.722 encoder and decoder on locally generated inputs. The ffmpeg interoperability check is `tools/g722-crosscheck.sh`. |
+| `test_g722_stl.c` | Reads the separately licensed STL speech files from the supplied directory. Compares every encoded octet with `codspw.cod` and decodes that reference stream against `outsp1.bin`. The project distributes no STL code or data. |
 | `test_cs.c` | `dect_cs.c`: C-plane transport mails (0x0203, 0x0244, 0x0202) |
 | `test_lc.c` | `dect_lc.c`: Cs checksum (EN 300 175-4 Annex B vectors), reassembly and segmentation |
 | `test_lapc.c` | `dect_lapc.c`: LAPC frame codec |
