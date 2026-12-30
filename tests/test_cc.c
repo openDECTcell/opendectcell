@@ -3124,8 +3124,84 @@ static void test_busy_link_refuses_speech_and_takes_list_access(void)
 	CHECK_EQ(cc.stats.rejected_busy, 0u);
 }
 
+/* stats.ended: every call that is over counts once, whoever ended it and however short it was. */
+static void test_every_end_of_a_call_counts_once(void)
+{
+	static const uint8_t line2[] = { 0x7e, 0x03, 0x00, 0x00, 0x82 };
+	struct dect_cc cc;
+	uint8_t buf[64], out[64], msg[8];
+	size_t n;
+
+	/* the handset hangs up, and repeats it */
+	dect_cc_init(&cc);
+	n = pp_setup(buf, sizeof(buf), 0);
+	dect_cc_rx(&cc, buf, n);
+	CHECK_EQ(dect_cc_busy(&cc), 1);
+	CHECK_EQ(cc.stats.ended, 0u);
+	n = dect_nwk_build_hdr(msg, sizeof(msg), DECT_PD_CC, DECT_TI_ORIGINATOR, 0, DECT_CC_RELEASE);
+	dect_cc_rx(&cc, msg, n);
+	CHECK_EQ(cc.stats.ended, 1u);
+	dect_cc_rx(&cc, msg, n);
+	CHECK_EQ(cc.stats.ended, 1u);
+
+	/* the base does, and the {CC-RELEASE-COM} comes */
+	dect_cc_init(&cc);
+	n = pp_setup(buf, sizeof(buf), 0);
+	dect_cc_rx(&cc, buf, n);
+	CHECK_EQ(dect_cc_release(&cc), 0);
+	CHECK_EQ(cc.stats.ended, 1u);
+	n = dect_nwk_build_hdr(msg, sizeof(msg), DECT_PD_CC, DECT_TI_ORIGINATOR, 0, DECT_CC_RELEASE_COM);
+	dect_cc_rx(&cc, msg, n);
+	CHECK_EQ(cc.release_armed, 0);
+	CHECK_EQ(cc.stats.ended, 1u);
+
+	/* the handset refuses our call */
+	CHECK(fp_setup(&cc, out, sizeof(out)) > 0);
+	n = dect_nwk_build_hdr(msg, sizeof(msg), DECT_PD_CC, DECT_TI_RESPONDER, 0, DECT_CC_RELEASE_COM);
+	dect_cc_rx(&cc, msg, n);
+	CHECK_EQ(dect_cc_busy(&cc), 0);
+	CHECK_EQ(cc.stats.ended, 1u);
+
+	/* nobody answers it: F<CC.03> */
+	CHECK(fp_setup(&cc, out, sizeof(out)) > 0);
+	dect_cc_tick(&cc, 1000u);
+	dect_cc_tick(&cc, 21000u);
+	CHECK_EQ(cc.stats.setup_timeouts, 1u);
+	CHECK_EQ(cc.stats.ended, 1u);
+
+	/* the handset dials nothing: F<CC.01> */
+	dect_cc_init(&cc);
+	dect_cc_set_overlap(&cc, 1);
+	n = pp_setup(buf, sizeof(buf), 0);
+	dect_cc_rx(&cc, buf, n);
+	dect_cc_tick(&cc, 1000u);
+	dect_cc_tick(&cc, 21000u);
+	CHECK_EQ(cc.stats.overlap_timeouts, 1u);
+	CHECK_EQ(cc.stats.ended, 1u);
+
+	/* refused at once: no audio path here, or a line the handset may not use */
+	dect_cc_init(&cc);
+	dect_cc_set_busy(&cc, 1);
+	n = pp_setup(buf, sizeof(buf), 0);
+	dect_cc_rx(&cc, buf, n);
+	CHECK_EQ(cc.stats.rejected_busy, 1u);
+	CHECK_EQ(cc.stats.ended, 1u);
+	dect_cc_init(&cc);
+	dect_iwu_clear_lines(&cc.iwu);
+	(void)dect_iwu_add_line(&cc.iwu, 2, "B", 1u << 1);
+	dect_iwu_set_own(&cc.iwu, 1);
+	n = pp_setup_svc(buf, sizeof(buf), 0, 0x88);
+	memcpy(buf + n, line2, sizeof(line2));
+	n += sizeof(line2);
+	buf[n++] = DECT_IE_SENDING_COMPLETE;
+	dect_cc_rx(&cc, buf, n);
+	CHECK_EQ(cc.stats.line_refused, 1u);
+	CHECK_EQ(cc.stats.ended, 1u);
+}
+
 int main(void)
 {
+	test_every_end_of_a_call_counts_once();
 	test_setup_collision_releases_the_handsets_call();
 	test_insufficient_resources_represents_the_setup();
 	test_other_release_reasons_are_not_represented();

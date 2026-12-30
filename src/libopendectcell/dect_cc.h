@@ -119,6 +119,8 @@ struct dect_cc_stats {
 	uint32_t calls_waiting;	/* call waiting indications sent */
 	/* handset-placed calls refused by dect_cc_set_busy() */
 	uint32_t rejected_busy;
+	/* calls that are over, whoever ended them; those refused by dect_cc_set_busy() or for their line included */
+	uint32_t ended;
 };
 
 /* Keypad characters held per transaction; longer input sets keypad_overflow. */

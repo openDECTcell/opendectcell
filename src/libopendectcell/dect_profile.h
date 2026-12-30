@@ -51,6 +51,7 @@ struct dect_hs_profile {
 	uint8_t cc_timer;		/* 0 handset, 1 base */
 	uint8_t cc_number_method;	/* 0 clip, 1 display, 2 both */
 	uint8_t lce_release_after_call;	/* 0 no, 1 yes */
+	uint8_t lce_ring_on_link;	/* 0 page, 1 setup */
 	uint8_t reg_tries_0000_first;
 	uint8_t lists_serve;
 	uint8_t line_selection;		/* 0 auto, 1 fp, 2 hash */

@@ -1170,3 +1170,26 @@ dialled while no bridge client is connected ends in {CC-RELEASE} with <<RELEASE-
 are placed first, as before. Off by default: the base then connects such a call itself, as it always did, which bench runs use. dect-stubd has it as `-a bridgeonly`, and
 the service sets it. Also, without a change to the API: `verbose` logs the segments and NWK messages received on a side link, prefixed "side:" (issue #17). Layout change; a host
 that does not set the key sees no change on the air. Tests: `dial-refused.trace`, `test_base.c`.
+
+**161.** dect_base.h, dect_cc.h, dect_proto.h, 2026-12-24: **a call's link waits for the {CC-RELEASE-COM}, and an idle link the main link gives up stays up.** `struct dect_base_link` gains
+`nlr_com_by`; new `DECT_BASE_NLR_COM_MS` (1000). With `cfg.nlr`, `dect_base_nlr_tick()` releases the link after a call the base ended only once the handset has answered our {CC-RELEASE} (<CC.02>
+stopped, EN 300 175-5 §9.5.1), or after 1 s; it used to go at LAPC's acknowledgement of the {CC-RELEASE}. A call the handset ended is released as before. `dect_base_conn_up()`: when a new
+connection takes the main link, the idle one it carried becomes a side link (`link_up` is called for it) and its handset is still answered; the library used to forget it while the chip kept it up.
+With no side link free it is released (0x0202), and also when its call has just ended and the release is pending: then at once, without the wait for the {CC-RELEASE-COM}; `dect_base_side_promote()`
+does the same with the main link it swaps out. Layout change; behaviour changes for every host that sets `nlr` or serves more than one handset. Tests: `test_base.c`, `dial-refused.trace`,
+`promote.trace`, `call-in.trace`.
+**Also in 161, for every handset and every box: no new call over a link a call has just ended on.** An internal call and a side ring sent their {CC-SETUP} at once over a link that had named the handset
+called. After a call that link may be going down: the base releases it (0x0202), or the handset does so itself (a FRITZ!Fon C6, 7490, 2026-12-29: down about 0.5 s after the {CC-RELEASE}), and the new call was lost
+with it, or ended by the late {CC-RELEASE-COM} of the old one, on the same transaction. The link now rests after every call, whoever ended it, main link or side link: until it is down, for the new
+`DECT_BASE_CALL_SETTLE_MS` (2000) from the end of the call or its {CC-RELEASE-COM}, or for the new `DECT_BASE_RELEASE_SENT_MS` (6000) from our 0x0202. If the {CC-RELEASE-COM} does not come, the rest ends at the new
+`DECT_BASE_CALL_COM_MS` (4000) from the end of the call, not with <CC.02> (36 s). An internal call and a side ring page meanwhile and use the link after that, if it is still up. So a call right after another rings up to
+3 s later than over the link: with the next page, or, on a link the handset keeps, after 2 s, 4 s at most. `struct dect_base_link` gains `ended_seen`, `settle_until` and `settle_max`, `struct dect_cc_stats` `ended` (calls
+that are over); `dect_base_nlr_tick()` notes the ends, on side links too. The same rest, `DECT_BASE_RELEASE_SENT_MS`, holds for a link the base paged up for a notice (missed calls, messages) or the time and
+releases itself (`dect_base_time_tick()`). Tests: `test_base.c`, `test_cc.c`.
+
+**162.** dect_base.h, dect_profile.h, dect_proto.h, 2026-12-24, issue #28: **a handset can be rung over a link it holds open.** New profile key `lce.ring_on_link` (`page`, `setup`; default `page`):
+`struct dect_hs_profile` gains `lce_ring_on_link`, `struct dect_base_cfg` gains `ring_on_link` (`setup` for every handset; dect-stubd: `-a ringlink`), `struct dect_base` gains `last_handle`,
+`main_up_ms` and `side_up_ms`; new `DECT_BASE_OWN_LINK_MS` (1000). With `setup`, a call to a handset that holds a link sends the {CC-SETUP} over that link, with no release and no page; external
+calls, internal calls and calls on a side link alike. Only over the link of the handset called: one that has named itself, or one on the connection handle where that handset last proved its
+identity; otherwise it is paged as before. Layout change; a host and a handset that do not set it see no change from the key. Tests: `test_base.c`, `test_profile.c`.
+An incoming call to a handset with `setup` waits for a link a call has just ended on, or the base has released after a notice (161), then pages or rings over it; `struct dect_base_ring` gains `settling` for that.

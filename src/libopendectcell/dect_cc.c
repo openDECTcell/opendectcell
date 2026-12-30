@@ -572,6 +572,14 @@ static void learn_peer_line(struct dect_cc *cc, const uint8_t *ies,
 		cc->line_refused = 1;
 }
 
+/* The call is over: the state it leaves behind, and one more in the count, however short it was. */
+static void call_over(struct dect_cc *cc, enum dect_cc_state st)
+{
+	if (dect_cc_busy(cc))
+		cc->stats.ended++;
+	cc->state = st;
+}
+
 /*
  * The release for a line the handset may not use. The clause names no
  * release reason; "incompatible service" (05H, EN 300 175-5 §7.6.7) is
@@ -581,6 +589,7 @@ static void refuse_line(struct dect_cc *cc)
 {
 	queue_release_com(cc, DECT_CC_REASON_INCOMPATIBLE_SERVICE);
 	cc->state = DECT_CC_ST_NULL;
+	cc->stats.ended++;
 	cc->line_refused = 0;
 	cc->stats.line_refused++;
 }
@@ -957,6 +966,7 @@ static void on_setup(struct dect_cc *cc, int sending_complete)
 		}
 		queue_release_com(cc, DECT_CC_REASON_INSUFFICIENT_RESOURCES);
 		cc->state = DECT_CC_ST_NULL;
+		cc->stats.ended++;
 		return;
 	}
 	/*
@@ -1081,7 +1091,7 @@ int dect_cc_accept(struct dect_cc *cc)
 static void on_release(struct dect_cc *cc)
 {
 	queue_msg(cc, cc->ti_flag, DECT_CC_RELEASE_COM);
-	cc->state = DECT_CC_ST_RELEASED;
+	call_over(cc, DECT_CC_ST_RELEASED);
 	cc->stats.released++;
 	/* "terminated at latest with call release" (TS 102 527-3 7.4.10.4.1.3) */
 	dect_iwu_reset_sessions(&cc->iwu);
@@ -1142,7 +1152,7 @@ void dect_cc_tick(struct dect_cc *cc, uint64_t now_ms)
 			cc->overlap_deadline_ms = 0;
 			queue_release_msg(cc, DECT_CC_RELEASE,
 					  RELEASE_REASON_TIMER_EXPIRY);
-			cc->state = DECT_CC_ST_RELEASED;
+			call_over(cc, DECT_CC_ST_RELEASED);
 			cc->stats.released++;
 			cc->stats.overlap_timeouts++;
 			cc->release_armed = 1;		/* <CC.02> */
@@ -1173,7 +1183,7 @@ void dect_cc_tick(struct dect_cc *cc, uint64_t now_ms)
 		return;
 	cc->setup_deadline_ms = 0;
 	queue_release_com(cc, RELEASE_REASON_TIMER_EXPIRY);
-	cc->state = DECT_CC_ST_NULL;
+	call_over(cc, DECT_CC_ST_NULL);
 	cc->stats.setup_timeouts++;
 }
 
@@ -1635,7 +1645,7 @@ void dect_cc_rx(struct dect_cc *cc, const uint8_t *msg, size_t len)
 				break;
 			}
 		}
-		cc->state = DECT_CC_ST_RELEASED;
+		call_over(cc, DECT_CC_ST_RELEASED);
 		cc->release_armed = 0;		/* <CC.02> stopped */
 		dect_iwu_reset_sessions(&cc->iwu);
 		break;
@@ -1746,7 +1756,7 @@ int dect_cc_release_reason(struct dect_cc *cc, uint8_t reason)
 		queue_msg(cc, cc->ti_flag, DECT_CC_RELEASE);
 	else
 		queue_release_msg(cc, DECT_CC_RELEASE, reason);
-	cc->state = DECT_CC_ST_RELEASED;
+	call_over(cc, DECT_CC_ST_RELEASED);
 	cc->stats.released++;
 	cc->release_armed = 1;			/* <CC.02> */
 	cc->release_deadline_ms = 0;
