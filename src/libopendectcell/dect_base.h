@@ -33,6 +33,7 @@
 #include "dect_mm.h"
 #include "dect_profile.h"
 #include "dect_proto.h"
+#include "vendor/dect_vendor.h"
 
 struct dect_hs_rec {
 	unsigned slot;				/* chip subscription slot, 1..6 */
@@ -644,6 +645,7 @@ struct dect_base {
 	 */
 	struct dect_hs_profile prof[DECT_BASE_HS_MAX];
 	struct dect_base_cap cap[DECT_BASE_HS_MAX];	/* runtime, per record */
+	struct dect_vendor_hs vendor[DECT_BASE_HS_MAX];	/* for prof[i].vendor_module */
 	unsigned n_hs;			/* records in use, hs[0] first */
 	unsigned cur;			/* the current one */
 	struct dect_hs_rec rec;		/* hs[cur], being worked on */
@@ -1223,6 +1225,14 @@ void dect_base_missed_due(struct dect_base *b, unsigned i, uint8_t lines,
 			  int fresh);
 /* The Missed Calls List changed: every record hears the counts. */
 void dect_base_missed_changed_tick(struct dect_base *b);
+
+/*
+ * What the handsets' vendor modules have to say (prof[i].vendor_module), onto
+ * the links that are up; a handset without one is paged for it, once per
+ * location registration. dect_base_tick() calls it; a host with a loop of its
+ * own calls it once per pass. Nothing happens for a handset without a module.
+ */
+void dect_base_vendor_tick(struct dect_base *b, uint64_t now);
 /* The Internal Names List changed: every handset that is up hears it. */
 void dect_base_names_notify(struct dect_base *b);
 

@@ -1170,3 +1170,9 @@ dialled while no bridge client is connected ends in {CC-RELEASE} with <<RELEASE-
 are placed first, as before. Off by default: the base then connects such a call itself, as it always did, which bench runs use. dect-stubd has it as `-a bridgeonly`, and
 the service sets it. Also, without a change to the API: `verbose` logs the segments and NWK messages received on a side link, prefixed "side:" (issue #17). Layout change; a host
 that does not set the key sees no change on the air. Tests: `dial-refused.trace`, `test_base.c`.
+
+**163.** dect_base.h, dect_link.h, dect_profile.h, dect_proto.h, vendor/dect_vendor.h (new), 2026-12-29, issue #36: **the interface for optional vendor modules**
+([vendor-specific-support.md](vendor-specific-support.md) §8). New profile key `vendor.module` (`none`, `avm`; default `none`): `struct dect_hs_profile` gains `vendor_module`, `struct dect_base` gains
+`vendor[]`. A module (`struct dect_vendor_ops`) sees the NWK messages of its own handset and offers messages for it; `make VENDOR=avm` builds AVM's in, which is empty so far. The layout is the
+same with and without `VENDOR`. With `auth_first` a module hears and says nothing before the handset has proved its key; `struct dect_link` gains `vendor_held[]`, `vendor_held_len[]`, `vendor_held_n` and `vendor_asked` for that, new `DECT_LINK_VENDOR_HELD` (4 messages). Layout change: a host has to compile `vendor/dect_vendor.c` too, and one that does not call `dect_base_tick()` calls the new `dect_base_vendor_tick()` once per loop. A
+handset without the key, and any handset in a build without the module, sees no change. 161 and 162 are taken by #32 and #33. Tests: `test_vendor.c`, `test_base.c`, `test_profile.c`.

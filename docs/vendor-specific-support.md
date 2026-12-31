@@ -383,3 +383,20 @@ How it is done. These details follow from the rules we have; they can be discuss
 | Public structs | a change needs an API version ([api-versions.md](api-versions.md)), because the controller has its own copy |
 | Facts | through the clean-room record, cited as `[CR ...]`, never from byte sequences posted in an issue. The firmware of the **base** is covered by AGENTS.md §2. The firmware of the **FRITZ!Fon handsets** may be a source too, on the same terms (maintainer, 2026-12-29; AGENTS.md §2, rule 10). That does not extend to other vendors' handset firmware |
 | Size | small pull requests, each with an issue: the interface, name and clock, phonebook and dialling, call list and inbox, the door call last |
+
+### The interface as built (API 163)
+
+[`vendor/dect_vendor.h`](../src/libopendectcell/vendor/dect_vendor.h) has `struct dect_vendor_ops`, five functions, each optional. `dect_base.c` calls them:
+
+| Function | When | What the base does with it |
+|---|---|---|
+| `located` | after each location registration, before the date and time | |
+| `rx` | for each NWK message on a link that has adopted the handset, after the standard's own handling, once the handset has proved its key | logs the word it returns |
+| `poll` | after `located` and `rx`, and once per tick while there is a link, once the handset has proved its key | queues the one message it returns; asked only while nothing else waits in the link's queue, so that the base's own notices always find room. In a call and before the location registration is complete the base tells it so (`answers_only`); to say nothing but answers then is up to the module, the base does not check it |
+| `busy` | without a link, once per tick; before the base releases a link it paged up; and on a link where the handset has not proved its key | pages the handset, once per location registration; keeps the link up to `DECT_BASE_TIME_SENT_MS`; authenticates the handset |
+| `link_down` | once, after the link went | |
+
+- **State:** 128 octets per handset in `struct dect_base`, which only the module interprets. The layout does not depend on `VENDOR`.
+- **Differences from §3, step C:** no `emc` and no context argument, since no module needs them yet.
+- **To add a vendor:** `vendor_<name>.c`, its number in `dect_vendor.h`, its case in `dect_vendor.c`, its word in the key table of `dect_profile.c`, and `VENDOR_ALL` and `VENDOR_DEF` in the Makefile.
+- **Trust:** a handset names itself with its IPUI, which is sent in clear. With `authfirst` (the default) the base therefore holds `rx` and `poll` back until the handset has proved its key on that link, as it does list access. The last four messages with an <<ESCAPE-TO-PROPRIETARY>> from before the proof are held and handed over first, in their order: a FRITZ!Fon C6 opens a call and acknowledges what the module last said before it has proved its key (observed on hardware 2026-12-30, FRITZ!Box 7490). The proof comes with a location registration or a call; on a link with neither, the base asks for it when the module is `busy` or a message is held, once per link. A handset that does not prove its key gets nothing from the module. What `rx` gets is still radio data, to be checked like any other.

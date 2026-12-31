@@ -17,6 +17,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: make check
         run: make check
+      - name: make check, with the vendor module
+        run: make check VENDOR=avm
 
   # The cell link and the media encryption (dect-cell, SRTP) with the sanitizers, against a scripted
   # controller. They need mbedTLS 3.6, which Ubuntu does not ship, so it is built once from the release the

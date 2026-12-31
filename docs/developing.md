@@ -19,6 +19,7 @@ The chip firmware and any AVM file never go into the repository, a pull request,
 
 ```sh
 make check          # build and run every unit test, with the sanitizers
+make check VENDOR=avm   # the same with the optional vendor module
 make                # also the programs for the PC
 make cross SDK=...  # ARM builds of dect-stubd, dect-fwload and the capture tools (7520/7530)
 make check-cell     # the cell link's tests (needs mbedTLS)

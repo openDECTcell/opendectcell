@@ -83,6 +83,8 @@ static const struct key keys[] = {
 	  0, 0, 1, "feature", "Call lists" },
 	{ "feature.contacts", T_WORDS, OFF(feature_contacts), "off|on",
 	  0, 0, 1, "feature", "Contacts" },
+	{ "vendor.module", T_WORDS, OFF(vendor_module), "none|avm",
+	  0, 0, 0, "feature", "The vendor's own messages (only in a build that has them)" },
 };
 #define N_KEYS (sizeof(keys) / sizeof(keys[0]))
 

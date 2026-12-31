@@ -537,6 +537,7 @@ static void loop_tick(struct stubd *s, uint64_t now)
 	contacts_tick(s, now);
 	calls_tick(now, 0);
 	missed_changed_tick(s);
+	dect_base_vendor_tick(&s->base, now);
 	{
 		unsigned k;
 

@@ -12,6 +12,7 @@ firmware-image code (`src/fwload/`) and a few packaging scripts.
 |---|---|
 | `make check` | Builds every C test into `build/` and runs it, then runs the four Python tests. Stops at the first failing test. This is what CI runs |
 | `make build/test_cc && build/test_cc` | One test only (any name from the table below) |
+| `make check VENDOR=avm` | The same with AVM's vendor module in the daemon; both must pass ([AGENTS.md](../AGENTS.md) §1b.4) |
 | `make check-cell MBEDTLS=<prefix>` | The cell link: `test_srtp` and `test_cell_link.py`. Needs mbedTLS 3.6 headers and libraries and Python's `cryptography`; not part of `make check` or CI |
 | `make cross` | Does not run tests. Builds the ARM binaries `dect-fwload`, `dect-pcmcap` and `dect-stubd` for the 7520 into `build/*.arm` with the OpenWrt SDK (`-Werror`, so it is also a compile check against the target toolchain). Looks for an `openwrt-sdk-25.12.5-ipq40xx-*` directory; set `SDK=` otherwise |
 
@@ -56,6 +57,7 @@ All `test_*.c` files include [check.h](check.h) and are listed in `TESTS` in the
 | `test_ctl.c` | `dect_ctl.c`: control-socket line format, [../docs/bridge-interface.md](../docs/bridge-interface.md) |
 | `test_cell.c` | `dect_cell.c`: cell to controller frames |
 | `test_base.c` | `dect_base.c`: the handset table and the `struct dect_base` API |
+| `test_vendor.c` | `vendor/dect_vendor.c`: the vendor modules of this build; what `dect_base.c` does with one is in `test_base.c`, with a stand-in module |
 | `test_ssc_align.c` | `src/stubd/ssc_align.c`: the 7412's SSC lane alignment |
 | `test_fpgainit.c` | `src/stubd/fpgainit.c`: the 7490 FPGA's initialisation against the table of `docs/models/7490-DECT-analysis.md` §5b |
 | `test_trace.c` | Golden traces of the library stack (`tests/traces/`), below |

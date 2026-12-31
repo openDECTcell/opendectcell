@@ -309,6 +309,30 @@ static void test_motorola_o201_file(void)
 	CHECK_EQ(hp.cc_basic_service, 0u);
 }
 
+/* vendor.module: none by default, avm by its word, in every build (a build without the module takes the profile too). */
+static void test_vendor_module(void)
+{
+	static const char head[] = "format = 1\nid = x-y\nkind = device\nextends = m\nname = \"X\"\nmatch.model = hex:01\nsource = \"a test\"\n";
+	struct dect_profile dev;
+	struct dect_hs_profile hp;
+	char text[256], desc[64];
+
+	dect_profile_defaults(&hp);
+	CHECK_EQ(hp.vendor_module, 0u);			/* DECT_VENDOR_NONE */
+	snprintf(text, sizeof(text), "%svendor.module = avm\n", head);
+	CHECK_EQ(parse(text, &dev), 0);
+	CHECK_EQ(n_reports, 0u);
+	dect_profile_resolve(NULL, &dev, NULL, &hp);
+	CHECK_EQ(hp.vendor_module, 1u);			/* DECT_VENDOR_AVM */
+	CHECK(dect_profile_describe(&hp, desc, sizeof(desc)) > 0);
+	CHECK(strcmp(desc, "vendor.module=avm") == 0);
+	snprintf(text, sizeof(text), "%svendor.module = acme\n", head);
+	CHECK_EQ(parse(text, &dev), 0);
+	CHECK(n_reports > 0u);				/* reported and skipped */
+	dect_profile_resolve(NULL, &dev, NULL, &hp);
+	CHECK_EQ(hp.vendor_module, 0u);
+}
+
 int main(void)
 {
 	test_parse_and_layers();
@@ -317,5 +341,6 @@ int main(void)
 	test_errors();
 	test_keys_and_override();
 	test_motorola_o201_file();
+	test_vendor_module();
 	return CHECK_DONE();
 }
