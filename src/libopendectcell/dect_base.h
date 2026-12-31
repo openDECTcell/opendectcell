@@ -1424,7 +1424,8 @@ void dect_base_main_page_response(struct dect_base *b,
 void dect_base_main_enrolment(struct dect_base *b);
 
 /*
- * Links set up (S3z). The record whose stored IPUI this is, or -1.
+ * Links set up (S3z). The record whose stored IPUI this is, or -1: the
+ * current one by the working copy, the others by the table.
  */
 int dect_base_hs_by_ipui(const struct dect_base *b, const uint8_t *id,
 			 size_t len);

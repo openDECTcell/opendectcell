@@ -834,6 +834,41 @@ static void test_g_needs_a_pin(void)
 	CHECK_EQ(stubd_main(4, with_pin), 2);
 }
 
+/* The state file names the handset the current record holds, not what the table still has of that record. */
+static void test_state_names_the_current_handset(void)
+{
+	static const uint8_t fresh[] = { 0x80, 0xa8, 0x03, 0x11, 0x22, 0x33, 0x44 };
+	static const uint8_t stale[] = { 0x80, 0xa8, 0x03, 0x99, 0xaa, 0xbb, 0xcc };
+	static struct stubd s;
+	const char *path = "build/test_state.json";
+	char want[DECT_IPEI_TEXT_LEN], old[DECT_IPEI_TEXT_LEN], text[2048];
+	size_t n = 0;
+	FILE *f;
+
+	CHECK_EQ(dect_ipei_text(fresh, sizeof(fresh), want, sizeof(want)), 0);
+	CHECK_EQ(dect_ipei_text(stale, sizeof(stale), old, sizeof(old)), 0);
+	s.do_register = 1;
+	s.audio.state_path = path;
+	s.hs[0].path = "build/sub.1";
+	s.base.n_hs = 1;
+	s.base.loaded[0] = 1;
+	memcpy(s.base.hs[0].port_id, stale, sizeof(stale));
+	s.base.hs[0].port_id_len = sizeof(stale);
+	memcpy(s.base.rec.port_id, fresh, sizeof(fresh));
+	s.base.rec.port_id_len = sizeof(fresh);
+	state_write(&s, stubd_test_ms, 0, 1);
+	f = fopen(path, "r");
+	CHECK(f != NULL);
+	if (f) {
+		n = fread(text, 1, sizeof(text) - 1u, f);
+		fclose(f);
+	}
+	text[n] = '\0';
+	CHECK(strstr(text, want) != NULL);
+	CHECK(strstr(text, old) == NULL);
+	unlink(path);
+}
+
 int main(int argc, char **argv)
 {
 	const char *u = getenv("GOLDEN_UPDATE");
@@ -848,6 +883,7 @@ int main(int argc, char **argv)
 	test_probe_window();
 	test_pins();
 	test_profile_sets_the_capability();
+	test_state_names_the_current_handset();
 	for (i = 1; i < argc; i++, ran++)
 		run_trace(argv[i]);
 	if (argc < 2) {

@@ -1,0 +1,99 @@
+# A handset registers and its connection goes. On its next connection, with
+# no other handset registered in between, it locates: the base has its key and
+# asks for it (EN 300 175-5 annex H.2, example 2). It used to answer
+# {LOCATE-REJECT} "authentication failed" until another record became the
+# current one or the daemon restarted (FRITZ!Box 7490, 2026-12-30).
+# PIN 12345678; identities and randomness are made up.
+store 1
+start
+ev hello api=N lines=1 hs=0
+mail 0153 00
+mail 0169 07
+mail 0157 00
+mail 015b 01
+mail 022c 01
+ctl register-window seconds=120
+ev ok verb=register-window seconds=120
+mail 022b 41
+up 1
+# {ACCESS-RIGHTS-REQUEST}, the answer to the KEY-ALLOCATE, the first
+# {LOCATE-REQUEST} and its {AUTHENTICATION-REPLY}, as in register.trace.
+pp 05 44 05 07 80 a8 03 11 22 33 44
+fp 05 42 0b 02 01 88 0c 08 73 98 bd e2 07 2c 51 76 0e 08 9b c0 e5 0a 2f 54 79 9e
+tick 200
+pp 85 40 0d 04 4e 6c 9e 6b 0c 08 01 02 03 04 05 06 07 08
+fp 05 41 0d 04 df 5b 63 db
+fp 85 45 05 07 80 a8 03 11 22 33 44 06 07 a0 a5 00 01 23 45 60 7c 07 90 03 00 01 02 00 84
+tick 500
+pp 05 54 05 07 80 a8 03 11 22 33 44 06 07 a0 a5 00 01 23 45 60
+fp 05 40 0a 03 01 18 08 0c 08 8b b0 d5 fa 1f 44 69 8e 0e 08 b3 d8 fd 22 47 6c 91 b6
+pp 85 41 0d 04 0d 1d f1 8a
+fp 85 55 05 05 a0 94 00 11 01 07 01 64 7c 07 90 03 00 01 02 00 84
+mail 0247 02 00 00
+mail 0247 03 00 00
+mail 0247 04 00 00
+mail 0247 05 00 00
+mail 0247 06 00 00
+mail 0247 01 01 00
+mail 020a 01 83 0a e7 73 13 fe 3d 25 ec e0 34 92 7f b7 7b b2 00
+mail 017c 00 01
+mail 022c 01
+fp 64 62 23 08 c0 26 10 30 09 00 00 00
+tick 500
+mail fff1 07 18 95 00 00 11 00
+mail fff1 07 29 95 00 00 11 00
+mail fff1 07 3a 95 00 00 11 00
+mail fff1 07 4b 95 00 00 11 00
+mail fff1 07 5c 95 00 00 11 00
+mail fff1 07 6d 95 00 00 11 00
+mail fff1 07 18 95 00 00 11 00
+down
+tick 5000
+mail fff1 07 18 95 00 00 11 00
+
+up 1
+# The next {LOCATE-REQUEST}, on a new connection.
+pp 05 54 05 07 80 a8 03 11 22 33 44 06 07 a0 a5 00 01 23 45 60
+fp 05 40 0a 03 01 18 08 0c 08 b3 d8 fd 22 47 6c 91 b6 0e 08 db 00 25 4a 6f 94 b9 de
+# {AUTHENTICATION-REPLY}: RES1 = A12(A11(UAK, RS), RAND_F) for the UAK of the
+# registration (in the 0x020A above) and the RAND_F and RS above.
+pp 85 41 0d 04 4f ba 4d 42
+fp 85 55 05 05 a0 94 00 11 01 07 01 64 7c 07 90 03 00 01 02 00 84
+fp 64 62 23 08 c0 26 10 30 09 00 05 00
+tick 500
+down
+tick 1000
+
+up 1
+# The same identity with another key: a wrong RES1.
+pp 05 54 05 07 80 a8 03 11 22 33 44 06 07 a0 a5 00 01 23 45 60
+fp 05 40 0a 03 01 18 08 0c 08 db 00 25 4a 6f 94 b9 de 0e 08 03 28 4d 72 97 bc e1 06
+pp 85 41 0d 04 00 00 00 00
+fp 85 57 60 01 10
+tick 500
+down
+tick 1000
+
+# Deregistered (as in deregister.trace), the handset is not taken any more.
+ctl deregister hs=1
+ev ok verb=deregister hs=1
+tick 200
+mail 0300 08 11 01
+up 1
+pp 00 71 05 07 80 a8 03 11 22 33 44
+fp 05 48 05 07 80 a8 03 11 22 33 44 06 07 a0 a5 00 01 23 45 60
+tick 500
+pp 85 49
+ev hs hs=1 state=gone
+mail 0247 01 00 00
+mail 020a 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+mail 017c 00 00
+tick 500
+down
+tick 1000
+up 1
+pp 05 54 05 07 80 a8 03 11 22 33 44 06 07 a0 a5 00 01 23 45 60
+fp 85 57 60 01 02
+tick 500
+down
+tick 1000

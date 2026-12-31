@@ -158,10 +158,10 @@ void state_write(struct stubd *s, uint64_t now, int radio_on,
 		}
 		json_str(f, s->hs[i].path);
 		{
+			const struct dect_hs_rec *r = i == s->base.cur ? &s->base.rec : &s->base.hs[i];
 			char ipei[DECT_IPEI_TEXT_LEN];
 
-			if (!dect_ipei_text(s->base.hs[i].port_id, s->base.hs[i].port_id_len,
-					    ipei, sizeof(ipei))) {
+			if (!dect_ipei_text(r->port_id, r->port_id_len, ipei, sizeof(ipei))) {
 				fprintf(f, ",\"ipei\":");
 				json_str(f, ipei);
 			}

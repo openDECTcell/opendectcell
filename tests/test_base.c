@@ -161,6 +161,87 @@ static void count_mask(void *ctx)
 }
 
 /*
+ * The current record is the working copy, not its entry in the table: that one is only written on a switch to another record.
+ * A handset that has just registered is found by its IPUI at once, with its key, profile and capability; until 2026-12-30 its
+ * next {LOCATE-REQUEST} was rejected "authentication failed". What the table still holds of the current record does not count.
+ */
+static void test_the_current_record_is_found_in_the_working_copy(void)
+{
+	static const uint8_t fresh[] = { 0x80, 0xa8, 0x03, 0x11, 0x22, 0x33, 0x44 };
+	static const uint8_t other[] = { 0x80, 0xa8, 0x03, 0x55, 0x66, 0x77, 0x88 };
+	static const uint8_t stale[] = { 0x80, 0xa8, 0x03, 0x99, 0xaa, 0xbb, 0xcc };
+	struct dect_base b;
+	struct dect_mm *mm;
+	uint8_t uak[DECT_MM_UAK_LEN];
+
+	dect_base_init(&b);
+	b.ops = &ops;
+	b.ctx = &saved_i;
+	b.n_hs = 2;
+	b.hs[0].slot = 1;
+	b.hs[1].slot = 2;
+	memcpy(b.hs[1].port_id, other, sizeof(other));
+	b.hs[1].port_id_len = sizeof(other);
+	b.hs[1].uak_valid = 1;
+	memset(b.hs[1].uak, 0x22, DECT_MM_UAK_LEN);
+	dect_base_load(&b, 0);
+	/* the table's entry of the current record is out of date */
+	memcpy(b.hs[0].port_id, stale, sizeof(stale));
+	b.hs[0].port_id_len = sizeof(stale);
+	b.hs[0].uak_valid = 1;
+	b.prof[0].cc_progress_in_band = 1;
+
+	/* a handset registers into record 0, and its connection goes */
+	dect_base_conn_up(&b, 1, 0);
+	mm = &b.main_link.link.mm;
+	CHECK_EQ(dect_base_hs_by_ipui(&b, fresh, sizeof(fresh)), -1);
+	mm->subscribed = 1;
+	mm->stats.located = 1;
+	memset(mm->uak, 0x77, DECT_MM_UAK_LEN);
+	memcpy(mm->port_id, fresh, sizeof(fresh));
+	mm->port_id_len = sizeof(fresh);
+	CHECK_EQ(dect_base_main_registered(&b), 1);
+	CHECK_EQ(b.cur, 0u);
+
+	dect_base_conn_up(&b, 1, 1000);
+	mm = &b.main_link.link.mm;
+	CHECK_EQ(dect_base_hs_by_ipui(&b, fresh, sizeof(fresh)), 0);
+	CHECK_EQ(dect_base_hs_by_ipui(&b, other, sizeof(other)), 1);
+	CHECK_EQ(dect_base_hs_by_ipui(&b, stale, sizeof(stale)), -1);
+	CHECK(mm->uak_lookup != NULL);
+	memset(uak, 0, sizeof(uak));
+	CHECK_EQ(mm->uak_lookup(mm->uak_lookup_ctx, fresh, sizeof(fresh), uak), 0);
+	CHECK_EQ(uak[0], 0x77);
+	CHECK_EQ(mm->uak_lookup(mm->uak_lookup_ctx, other, sizeof(other), uak), 0);
+	CHECK_EQ(uak[0], 0x22);
+	CHECK_EQ(mm->uak_lookup(mm->uak_lookup_ctx, stale, sizeof(stale), uak), -1);
+	CHECK_EQ(b.main_link.link.progress_for(&b, fresh, sizeof(fresh)), 1);
+	CHECK_EQ(b.main_link.link.progress_for(&b, stale, sizeof(stale)), -1);
+
+	/* what it says of itself is kept, and decides whether it gets call status */
+	CHECK_EQ(b.main_link.link.call_status_for(&b, fresh, sizeof(fresh)), -1);
+	memcpy(mm->port_id, fresh, sizeof(fresh));
+	mm->port_id_len = sizeof(fresh);
+	mm->authenticated = 1;
+	mm->peer_cap.present = 1;
+	mm->peer_cap.ng_part3 = 1;
+	dect_base_cap_tick(&b, &b.main_link.link);
+	CHECK_EQ(b.cap[0].known, 1);
+	CHECK_EQ(b.main_link.link.call_status_for(&b, fresh, sizeof(fresh)), 1);
+
+	/* deregistered: neither it nor the table's old entry has a key */
+	dect_base_dereg_erase(&b, 0, "test");
+	CHECK_EQ(dect_base_hs_by_ipui(&b, fresh, sizeof(fresh)), -1);
+	CHECK_EQ(mm->uak_lookup(mm->uak_lookup_ctx, fresh, sizeof(fresh), uak), -1);
+	CHECK_EQ(mm->uak_lookup(mm->uak_lookup_ctx, stale, sizeof(stale), uak), -1);
+
+	saved_i = 99;
+	installs = 0;
+	n_sent = 0;
+	log_all[0] = logged[0] = '\0';
+}
+
+/*
  * A segment from a handset that has not proved its key is no contact (review finding C1, API 157): a LOCATE-REQUEST naming
  * a held IPUI makes the connection adopt that handset, but last_seen_ms stays 0 until the key has been proved.
  */
@@ -181,6 +262,7 @@ static void test_progress_in_band_follows_the_profile(void)
 	b.hs[0].port_id_len = sizeof(a);
 	memcpy(b.hs[1].port_id, c, sizeof(c));
 	b.hs[1].port_id_len = sizeof(c);
+	dect_base_load(&b, 0);
 	b.prof[0].cc_progress_in_band = 1;
 	dect_base_conn_up(&b, 1, 0);
 	CHECK(b.main_link.link.progress_for != NULL);
@@ -355,6 +437,7 @@ int main(void)
 	test_progress_in_band_follows_the_profile();
 	test_suota_answer_once_with_exact_bytes();
 	test_suota_answer_on_a_side_link();
+	test_the_current_record_is_found_in_the_working_copy();
 	dect_base_init(&b);
 	b.n_hs = 3;
 	b.hs[0].slot = 1;

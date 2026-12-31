@@ -4952,10 +4952,14 @@ int dect_base_hs_by_ipui(const struct dect_base *b, const uint8_t *id,
 {
 	unsigned i;
 
-	for (i = 0; i < b->n_hs; i++)
-		if (b->hs[i].port_id_len == len && len &&
-		    !memcmp(b->hs[i].port_id, id, len))
+	for (i = 0; i < b->n_hs; i++) {
+		/* the table has the current record only after a switch */
+		const struct dect_hs_rec *r = i == b->cur ? &b->rec : &b->hs[i];
+
+		if (r->port_id_len == len && len &&
+		    !memcmp(r->port_id, id, len))
 			return (int)i;
+	}
 	return -1;
 }
 
