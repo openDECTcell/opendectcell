@@ -118,34 +118,58 @@ static size_t li_info_len(uint8_t li_octet)
 	return li_octet >> 2;		/* bits 8-3 = LI, bits 2-1 = M, N */
 }
 
+/* FLEN of a frame that starts at buf[at], by its LI octet. */
+static size_t flen_at(const struct dect_lc_rx *rx, size_t at)
+{
+	return lc_flen(li_info_len(rx->buf[at + 2u]));
+}
+
+/*
+ * Can a frame start at buf[at]? Address: RES is 1 (EN 300 175-4 §7.3.1), SAPI 0
+ * or 3 (§7.3.3); length indicator: N is 1 (§7.7.1). The checksum alone is not
+ * enough in the middle of a message: with LSIG 0 five zero octets have a valid
+ * one. Only asked where a start is guessed, not where a frame is due.
+ */
+static int may_start_at(const struct dect_lc_rx *rx, size_t at)
+{
+	uint8_t sapi = (rx->buf[at] >> 2) & 0x03u;
+
+	return (rx->buf[at] & 0x01u) && (sapi == 0u || sapi == 3u) &&
+	       (rx->buf[at + 2u] & 0x01u);
+}
+
+/* Hand up the frame that starts at buf[at]. */
+static int deliver(struct dect_lc_rx *rx, size_t at, uint8_t *out, size_t out_cap)
+{
+	size_t lapc_len = 3u + li_info_len(rx->buf[at + 2u]);
+
+	if (out_cap < lapc_len) {
+		rx->stats.length_errors++;
+		return -1;
+	}
+	memcpy(out, rx->buf + at, lapc_len);
+	rx->stats.frames++;
+	return (int)lapc_len;
+}
+
 int dect_lc_rx_fragment(struct dect_lc_rx *rx, const uint8_t seg[DECT_LC_FRAG_LEN],
 			uint8_t *out, size_t out_cap)
 {
-	size_t info_len, lapc_len;
+	size_t at;
+	int rc = 0;
 
 	if (rx->len + DECT_LC_FRAG_LEN > sizeof(rx->buf)) {
-		/* Should not happen once flen is known; resync defensively. */
+		/* Cannot happen: what is kept is short of a frame. */
 		rx->len = 0;
 		rx->flen = 0;
 		rx->stats.length_errors++;
-		return -1;
 	}
 	memcpy(rx->buf + rx->len, seg, DECT_LC_FRAG_LEN);
 	rx->len += DECT_LC_FRAG_LEN;
 
-	/* After the first fragment the LI octet (index 2) fixes the frame length. */
-	if (rx->flen == 0) {
-		info_len = li_info_len(rx->buf[2]);
-		if (info_len > DECT_LC_INFO_MAX) {
-			rx->len = 0;
-			rx->stats.length_errors++;
-			return -1;
-		}
-		rx->flen = lc_flen(info_len);
-	}
-
-	if (rx->len < rx->flen)
-		return 0;		/* need more fragments */
+	/* A frame is due: the LI octet of its first fragment fixes its length. */
+	if (rx->len == DECT_LC_FRAG_LEN)
+		rx->flen = flen_at(rx, 0);
 
 	/*
 	 * A full frame is buffered. Lock the link signature, or learn it from
@@ -160,27 +184,53 @@ int dect_lc_rx_fragment(struct dect_lc_rx *rx, const uint8_t seg[DECT_LC_FRAG_LE
 	 * failing on each retransmission. derive_lsig() solves for the signature
 	 * from the frame itself and does not care how long it is.
 	 */
-	if (checksum_ok(rx->buf, rx->flen, rx->lsig)) {
-		rx->lsig_locked = 1;
-	} else if (!rx->lsig_locked) {
-		rx->lsig = derive_lsig(rx->buf, rx->flen);
-		rx->lsig_locked = 1;
-	} else {
-		rx->len = 0;
-		rx->flen = 0;
+	if (rx->len == rx->flen) {
+		if (!rx->lsig_locked && !checksum_ok(rx->buf, rx->flen, rx->lsig))
+			rx->lsig = derive_lsig(rx->buf, rx->flen);
+		if (checksum_ok(rx->buf, rx->flen, rx->lsig)) {
+			rx->lsig_locked = 1;
+			rx->len = 0;
+			rx->flen = 0;
+			return deliver(rx, 0, out, out_cap);
+		}
 		rx->stats.csum_errors++;
-		return -1;
+		rx->flen = 0;		/* not synchronised */
+		rc = -1;
+	}
+	if (!rx->lsig_locked)
+		return rc;	/* any frame would do: nothing to search with */
+
+	/*
+	 * Frame synchronisation (EN 300 175-4 §6.1.2): after a checksum failure
+	 * each fragment is treated as the first one of a frame, its LI octet
+	 * gives the length, and a valid checksum says which one was. A lost
+	 * fragment makes the failed frame end in the next message, so that
+	 * one's start is in the buffer already. All the starts are followed at
+	 * once: a wrong one, with a length out of the middle of a message, must
+	 * not hold up the right one. A frame is delivered with its last
+	 * fragment, so there is never more than one.
+	 *
+	 * The starts are followed while a frame that is due is incomplete, too:
+	 * if its first fragment was lost, its length is such a wrong one. That
+	 * frame is not given up for a hit inside it, though. The hit may be
+	 * chance, and then it would be there in every repetition.
+	 */
+	for (at = rx->flen ? DECT_LC_FRAG_LEN : 0u; at < rx->len; at += DECT_LC_FRAG_LEN) {
+		if (!may_start_at(rx, at) || at + flen_at(rx, at) != rx->len ||
+		    !checksum_ok(rx->buf + at, rx->len - at, rx->lsig))
+			continue;
+		if (!rx->flen)
+			rx->len = 0;	/* synchronised: the next frame is due */
+		return deliver(rx, at, out, out_cap);
 	}
 
-	info_len = li_info_len(rx->buf[2]);
-	lapc_len = 3 + info_len;
-	rx->len = 0;
-	rx->flen = 0;
-	if (out_cap < lapc_len) {
-		rx->stats.length_errors++;
-		return -1;
+	/* Keep what a frame can still start with: always less than FRAME_MAX. */
+	if (!rx->flen) {
+		for (at = 0; at < rx->len; at += DECT_LC_FRAG_LEN)
+			if (may_start_at(rx, at) && at + flen_at(rx, at) > rx->len)
+				break;
+		rx->len -= at;
+		memmove(rx->buf, rx->buf + at, rx->len);
 	}
-	memcpy(out, rx->buf, lapc_len);
-	rx->stats.frames++;
-	return (int)lapc_len;
+	return rc;
 }

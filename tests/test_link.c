@@ -878,6 +878,84 @@ static void test_unusable_segment_still_drains_the_queue(void)
 	CHECK_EQ(out.prim, 0x0244u);
 }
 
+/*
+ * The handset's I-frame N(S) = ns, N(R) = nr on handle 1, without fragment `drop`
+ * (-1: whole). Returns the octets of NWK message that arrived.
+ */
+static size_t pp_i_frame(struct dect_link *l, uint8_t nlf, uint8_t ns, uint8_t nr,
+			 const uint8_t *nwk, size_t n, int drop, uint64_t now)
+{
+	uint8_t frame[DECT_LC_LAPC_MAX], cs[DECT_LC_FRAME_MAX];
+	struct dect_link_ind ind;
+	struct dect_mail m;
+	size_t fl = dect_lapc_build_i(frame, sizeof(frame), 0, nlf, DECT_LAPC_LLN_A, ns, nr, 0, 0, nwk, n);
+	size_t cl = dect_lc_build(frame, fl, 0x1234, cs, sizeof(cs)), off, got = 0;
+
+	CHECK(fl > 0 && cl > 0);
+	for (off = 0; off < cl; off += 5u) {
+		if ((int)(off / 5u) == drop)
+			continue;
+		memset(&m, 0, sizeof(m));
+		m.prim = 0x0203u;
+		m.param_len = 13;
+		m.param[0] = m.param[12] = 1;
+		m.param[1] = 0x01;
+		memcpy(&m.param[2], cs + off, 5);
+		CHECK_EQ(dect_link_rx_segment(l, &m, now, NULL, NULL, &ind), 0);
+		got += ind.nwk_len;
+	}
+	return got;
+}
+
+/*
+ * A fragment of the handset's message is lost while a message of ours waits for
+ * the acknowledgement it carries. The handset repeats it after <DL.04>: that one
+ * is taken and acknowledged, and the link stays. It used to be lost for good: no
+ * repetition was received, and after N250 retransmissions of ours the link was
+ * released (FRITZ!Box 7490, 2026-12-31).
+ */
+static void test_a_lost_fragment_does_not_end_the_link(void)
+{
+	static const uint8_t ours[] = { 0x04, 0x7b, 0x01, 0x81 };
+	/* made up, for an entity nobody has: the link's answer is the acknowledgement alone */
+	static const uint8_t info[] = { 0x0f, 0x7b, 0x01, 0x27, 0x7b, 0x06, 0x81, 0x01, 0x02, 0x03, 0x04 };
+	int drop;
+
+	for (drop = 0; drop < 4; drop++) {
+		struct dect_link l;
+		struct dect_mail m;
+		uint64_t t;
+		size_t got = 0;
+		unsigned rr = 0;
+
+		init(&l);
+		CHECK_EQ(pp_i_frame(&l, 1, 0, 0, NULL, 0, -1, 0), 0u);	/* establishes the link */
+		CHECK_EQ(l.lc.lsig, 0x1234);
+		CHECK_EQ(dect_lapc_send(&l.lapc, ours, sizeof(ours), 1000), 0);
+		while (dect_link_poll_append_mail(&l, &m))
+			;
+		CHECK_EQ(pp_i_frame(&l, 0, 1, 1, info, sizeof(info), drop, 1100), 0u);
+		for (t = 1200; t <= 20000; t += 100) {
+			dect_link_tick(&l, t);
+			/* <DL.04> is 2 s, N250 = 3; it stops when our RR says N(R) = 0 */
+			if (!rr && (t == 3100 || t == 5100 || t == 7100))
+				got += pp_i_frame(&l, 0, 1, 1, info, sizeof(info), -1, t);
+			while (dect_link_poll_append_mail(&l, &m))
+				if (m.param_len >= 5u && (m.param[3] & 0xEFu) == 0x01u)
+					rr++;
+			if (t == 3100) {
+				CHECK_EQ(got, sizeof(info));	/* the first repetition */
+				CHECK_EQ(rr, 1u);
+				CHECK_EQ(l.lapc.outstanding, 0);
+			}
+		}
+		CHECK_EQ(got, sizeof(info));
+		CHECK_EQ(l.lapc.failed, 0);
+		CHECK_EQ(l.lapc.established, 1);
+		CHECK_EQ(l.lapc.stats.link_failures, 0u);
+	}
+}
+
 int main(void)
 {
 	test_call_status_is_asked_per_handset();
@@ -901,5 +979,6 @@ int main(void)
 	test_only_one_message_is_outstanding();
 	test_non_cplane_mail_is_rejected();
 	test_unusable_segment_still_drains_the_queue();
+	test_a_lost_fragment_does_not_end_the_link();
 	return CHECK_DONE();
 }

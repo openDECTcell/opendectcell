@@ -61,13 +61,13 @@ size_t dect_lc_build(const uint8_t *lapc, size_t lapc_len, uint16_t lsig,
 struct dect_lc_rx_stats {
 	uint32_t frames;	/* valid LAPC frames delivered */
 	uint32_t csum_errors;	/* frames dropped on a checksum mismatch */
-	uint32_t length_errors;	/* FLEN out of range / LI too large */
+	uint32_t length_errors;	/* frames that did not fit the caller's buffer */
 };
 
 struct dect_lc_rx {
 	uint8_t  buf[DECT_LC_FRAME_MAX];
 	size_t   len;		/* octets accumulated in buf */
-	size_t   flen;		/* expected frame length, 0 until the LI octet */
+	size_t   flen;		/* length of the frame at buf[0]; 0: none, or its start is searched */
 	uint16_t lsig;		/* link signature (auto-learned from frame 1) */
 	uint8_t  lsig_locked;	/* 1 once the signature is fixed for this link */
 	struct dect_lc_rx_stats stats;
@@ -86,7 +86,10 @@ void dect_lc_rx_init(struct dect_lc_rx *rx, uint16_t lsig);
  * checksum is valid, copies the LAPC frame (addr, ctrl, LI, info -- without fill
  * or checksum) into out and returns its length (3 + info_len). Returns 0 when
  * more fragments are needed, and -1 when a frame was dropped (checksum or length
- * error); in the -1 case reassembly has resynchronised to expect a new frame.
+ * error). After that, and when the first fragment of a frame is lost, every
+ * fragment is a possible start until a checksum is valid (EN 300 175-4 §6.1.2):
+ * the next frame that arrives whole is delivered with its last fragment. A
+ * fragment never completes more than one frame.
  */
 int dect_lc_rx_fragment(struct dect_lc_rx *rx, const uint8_t seg[DECT_LC_FRAG_LEN],
 			uint8_t *out, size_t out_cap);
