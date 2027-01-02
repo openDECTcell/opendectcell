@@ -546,12 +546,16 @@ struct dect_base_tu {
 	enum dect_base_time_state st;
 	uint64_t next_round;	/* 0 = not scheduled yet */
 	int      in_round;
-	unsigned next;		/* the record to visit next */
+	unsigned next;		/* the record to visit next, or the first due one after it */
 	int      target;
 	uint8_t  tpui[3];
-	unsigned pages;
-	uint64_t page_at;
-	int      answered;	/* it came up for our page: release it */
+	/* per record: one that does not answer lets those with a notice due go between its pages */
+	uint8_t  pages[DECT_BASE_HS_MAX];
+	uint64_t page_at[DECT_BASE_HS_MAX];	/* its next page, not before */
+	int      turn_paged;	/* the target has had its page for this turn */
+	uint32_t todo;		/* records this round still visits, notice or not (bit i) */
+	uint32_t paged;		/* records paged in this round, not visited yet */
+	uint32_t answered;	/* records that came up for our page: release them */
 	uint64_t sent_at;
 	int      with_time;	/* this round sends the date and time */
 };
@@ -1260,7 +1264,9 @@ void dect_base_dereg_tick(struct dect_base *b, uint64_t now);
  * One handset at a time, and only while the base is otherwise idle
  * (dect_base_time_busy()); a handset that does not answer
  * DECT_BASE_TIME_PAGES pages is off or out of range and is skipped until
- * the next round. No trustworthy clock (clock()), no time. The same round
+ * the next round. Between its pages the handsets with a notice due have
+ * their turn, so it does not hold theirs back; one that answers late, in
+ * another's turn, is visited all the same. No trustworthy clock (clock()), no time. The same round
  * visits a handset with no link that has a notice to hear (page_want,
  * §7.4.1.2 wants it sent to every attached handset); outside a time round,
  * only those. The host calls the tick while the radio is on.

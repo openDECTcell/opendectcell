@@ -323,6 +323,356 @@ static void test_suota_answer_once_with_exact_bytes(void)
 	logged[0] = '\0';		/* the later tests expect an empty log */
 }
 
+/*
+ * A round of notices on the air: every handset is told of a missed call at 1 s and has no link. Handset i answers its page number
+ * answers[i] (0: it is off or out of range), delay[i] ms after it. What it sends and hears is acknowledged at once.
+ */
+struct notice_air {
+	struct dect_base b;
+	struct dect_calls lists;
+	unsigned answers[3], delay[3];
+	unsigned pages[3], min_gap[3];		/* the pages a handset got, and the shortest time between two */
+	uint64_t page_at[3], first_at[3];
+	uint64_t up_at[3];			/* it answers then; 0: no answer pending */
+	uint64_t told_at[3];			/* it has the missed call; 0: not yet */
+	unsigned told[3], dated[3], released[3], rejected;
+};
+
+static int trusted_clock(void *ctx, struct dect_time *dt, long *off_s)
+{
+	(void)ctx;
+	memset(dt, 0, sizeof(*dt));
+	dt->year = 27;
+	dt->month = dt->day = 1;
+	*off_s = 0;
+	return 1;
+}
+
+static void notice_air_init(struct notice_air *a, unsigned n)
+{
+	static const uint8_t id[] = { 0x80, 0xa8, 0x03, 0x11, 0x22, 0x33, 0x40 };
+	static struct dect_base_ops with_clock;
+	unsigned i;
+
+	memset(a, 0, sizeof(*a));
+	dect_calls_init(&a->lists);
+	dect_base_init(&a->b);
+	with_clock = ops;
+	with_clock.clock = trusted_clock;
+	a->b.ops = &with_clock;
+	a->b.call_lists = &a->lists;
+	a->b.n_hs = n;
+	for (i = 0; i < n; i++) {
+		a->b.hs[i].slot = i + 1u;
+		memcpy(a->b.hs[i].port_id, id, sizeof(id));
+		a->b.hs[i].port_id[6] = (uint8_t)(id[6] + i);
+		a->b.hs[i].port_id_len = sizeof(id);
+		a->b.loaded[i] = 1;
+		a->b.cap[i].known = a->b.cap[i].part3 = 1;
+		a->min_gap[i] = ~0u;
+		a->answers[i] = 1;
+		a->delay[i] = 300;
+	}
+	dect_base_load(&a->b, 0);
+	n_sent = 0;
+	log_all[0] = '\0';
+}
+
+static void notice_air_tick(struct notice_air *a, uint64_t t)
+{
+	uint8_t resp[] = { 0x00, 0x71, 0x05, 0x07, 0, 0, 0, 0, 0, 0, 0 };
+	char line[40];
+	unsigned i, k;
+
+	for (i = 0; i < a->b.n_hs; i++) {
+		if (!a->up_at[i] || t < a->up_at[i])
+			continue;
+		a->up_at[i] = 0;
+		dect_base_conn_up(&a->b, (uint8_t)(i + 1u), t);
+		memcpy(resp + 4, a->b.hs[i].port_id, 7);
+		hs_sends(&a->b, (uint8_t)(i + 1u), resp, sizeof(resp));
+	}
+	dect_base_time_tick(&a->b, t);
+	for (k = 0; k < 1 + DECT_BASE_SIDES; k++) {
+		struct dect_link *l = k ? &a->b.side[k - 1u].link : &a->b.main_link.link;
+
+		dect_link_drain(l, t);
+		l->lapc.outstanding = 0;
+		l->lapc.txq_count = 0;
+		l->lapc.txmsg_len = 0;
+	}
+	for (k = 0; k < n_sent; k++) {
+		if (sent[k].prim == 0x0202 && sent[k].param[0] >= 1 && sent[k].param[0] <= 3) {
+			a->released[sent[k].param[0] - 1u]++;
+			dect_base_conn_down(&a->b, sent[k].param[0], 1);
+		}
+		if (sent[k].prim != 0x0300)
+			continue;
+		i = sent[k].param[2] - 1u;		/* the TPUI names the slot */
+		CHECK(i < a->b.n_hs);
+		if (i >= a->b.n_hs)
+			continue;
+		if (a->pages[i] && t - a->page_at[i] < a->min_gap[i])
+			a->min_gap[i] = (unsigned)(t - a->page_at[i]);
+		if (!a->pages[i])
+			a->first_at[i] = t;
+		a->page_at[i] = t;
+		if (++a->pages[i] == a->answers[i])
+			a->up_at[i] = t + a->delay[i];
+	}
+	n_sent = 0;
+	for (i = 0; i < a->b.n_hs; i++) {
+		snprintf(line, sizeof(line), "missed: DECT %u, ", i + 1u);
+		if (strstr(log_all, line)) {
+			a->told[i]++;
+			a->told_at[i] = t;
+		}
+		snprintf(line, sizeof(line), "time: DECT %u: sent the date", i + 1u);
+		a->dated[i] += strstr(log_all, line) != NULL;
+	}
+	if (strstr(log_all, "LCE-PAGE-REJECT"))
+		a->rejected++;
+	log_all[0] = '\0';
+}
+
+static void notice_air_run(struct notice_air *a, uint64_t from, uint64_t to)
+{
+	uint64_t t;
+
+	for (t = from; t < to; t += 100)
+		notice_air_tick(a, t);
+}
+
+/* Both handsets have missed a call at 1 s. */
+static void both_missed_a_call(struct notice_air *a, unsigned answers0, unsigned delay0, unsigned answers1, unsigned delay1)
+{
+	notice_air_init(a, 2);
+	a->answers[0] = answers0;
+	a->delay[0] = delay0;
+	a->answers[1] = answers1;
+	a->delay[1] = delay1;
+	dect_base_missed_due(&a->b, 0, 1, 1);
+	dect_base_missed_due(&a->b, 1, 1, 1);
+	CHECK_EQ(a->b.page_want, 3u);
+}
+
+/* No more pages than DECT_BASE_TIME_PAGES, no closer than DECT_BASE_TIME_PAGE_MS, and the round has ended. */
+static void paged_within_bounds(const struct notice_air *a)
+{
+	unsigned i;
+
+	for (i = 0; i < a->b.n_hs; i++) {
+		CHECK(a->pages[i] <= DECT_BASE_TIME_PAGES);
+		CHECK(a->min_gap[i] >= DECT_BASE_TIME_PAGE_MS);
+	}
+	CHECK_EQ(a->b.tu.in_round, 0);
+	CHECK_EQ(a->b.page_want, 0u);
+}
+
+/*
+ * A handset that is off or out of range holds another's notice back for one page, not for all five (7490, 2026-12-31: the missed
+ * call came 15 s late). It gets its own pages all the same.
+ */
+static void test_an_absent_handset_holds_no_notice_back(void)
+{
+	static const struct {
+		unsigned answers[2], pages[2], told_by[2];
+	} c[] = {
+		{ { 0, 1 }, { 5, 1 }, { 0, 4500 } },		/* the first is absent */
+		{ { 1, 0 }, { 1, 5 }, { 1300, 0 } },		/* the last */
+		{ { 1, 1 }, { 1, 1 }, { 1300, 1800 } },		/* none */
+		{ { 0, 0 }, { 5, 5 }, { 0, 0 } },		/* both */
+		{ { 0, 2 }, { 5, 2 }, { 0, 11000 } },		/* the second answers its second page */
+	};
+	struct notice_air a;
+	unsigned n, i;
+
+	for (n = 0; n < sizeof(c) / sizeof(c[0]); n++) {
+		both_missed_a_call(&a, c[n].answers[0], 300, c[n].answers[1], 300);
+		notice_air_run(&a, 1000, 61000);
+		paged_within_bounds(&a);
+		for (i = 0; i < 2; i++) {
+			CHECK_EQ(a.pages[i], c[n].pages[i]);
+			CHECK_EQ(a.told[i], c[n].answers[i] ? 1u : 0u);
+			CHECK_EQ(a.released[i], a.told[i]);
+			CHECK(a.told_at[i] <= c[n].told_by[i]);
+		}
+	}
+}
+
+/* A notice that comes while the base pages an absent handset waits for that page's answer only, too. */
+static void test_a_notice_during_an_absent_handsets_pages(void)
+{
+	struct notice_air a;
+
+	notice_air_init(&a, 2);
+	a.answers[0] = 0;
+	dect_base_missed_due(&a.b, 0, 1, 1);
+	notice_air_run(&a, 1000, 5000);
+	CHECK_EQ(a.pages[0], 2u);
+	dect_base_missed_due(&a.b, 1, 1, 1);
+	notice_air_run(&a, 5000, 61000);
+	paged_within_bounds(&a);
+	CHECK_EQ(a.pages[0], 5u);
+	CHECK_EQ(a.pages[1], 1u);
+	CHECK_EQ(a.told[1], 1u);
+	CHECK(a.told_at[1] <= 7500);
+}
+
+/* A handset answers its page when the base already pages the other one: it has its notice, and the other one keeps its own pages. */
+static void test_a_late_answer_to_a_notice_page(void)
+{
+	static const struct {
+		unsigned page, delay, answers1, delay1, pages0;
+	} c[] = {
+		{ 1, 3400, 1, 1000, 1 },	/* before the other one's answer */
+		{ 1, 4500, 1, 300, 2 },	/* after it: its second page is out */
+		{ 1, 3400, 0, 0, 1 },	/* the other one is absent */
+		{ 1, 5000, 2, 300, 1 },
+		{ 5, 3400, 0, 0, 5 },	/* to its last page: given up already */
+	};
+	struct notice_air a;
+	unsigned n;
+
+	for (n = 0; n < sizeof(c) / sizeof(c[0]); n++) {
+		both_missed_a_call(&a, c[n].page, c[n].delay, c[n].answers1, c[n].delay1);
+		notice_air_run(&a, 1000, 61000);
+		paged_within_bounds(&a);
+		CHECK_EQ(a.rejected, 0u);
+		CHECK_EQ(a.told[0], 1u);
+		CHECK_EQ(a.released[0], 1u);
+		CHECK_EQ(a.pages[0], c[n].pages0);
+		CHECK_EQ(a.told[1], c[n].answers1 ? 1u : 0u);
+		CHECK_EQ(a.released[1], a.told[1]);
+		CHECK_EQ(a.pages[1], c[n].answers1 ? c[n].answers1 : 5u);
+	}
+}
+
+/* The late answer comes while the other handset's link is still up, and a third one is absent: it has its turn next. */
+static void test_a_late_answer_goes_before_the_next_page(void)
+{
+	struct notice_air a;
+	unsigned given_up, i;
+	uint64_t t;
+
+	for (given_up = 0; given_up < 2; given_up++) {
+		notice_air_init(&a, 3);
+		for (i = 0; i < 3; i++)
+			dect_base_missed_due(&a.b, i, 1, 1);
+		a.answers[0] = given_up ? 5 : 1;
+		a.answers[1] = given_up ? 5 : 1;
+		a.answers[2] = 0;
+		a.delay[0] = 20000;			/* set below */
+		for (t = 1000; t < 90000 && a.b.tu.st != DECT_BASE_TIME_SENT; t += 100)
+			notice_air_tick(&a, t);
+		CHECK_EQ(a.told[1], 1u);
+		CHECK_EQ(a.b.page_want & 1u, given_up ? 0u : 1u);
+		a.up_at[0] = t;
+		notice_air_run(&a, t, t + 300);
+		CHECK_EQ(a.told[0], 1u);
+		notice_air_run(&a, t + 300, t + 60000);
+		paged_within_bounds(&a);
+		CHECK_EQ(a.released[0], 1u);
+		CHECK_EQ(a.pages[2], 5u);
+	}
+}
+
+/* DECT 1's answer to dect_base_time_page_response(), on the main link. */
+static int notice_page_answered(struct notice_air *a)
+{
+	struct dect_link_ind ind;
+
+	memset(&ind, 0, sizeof(ind));
+	ind.page_response = 1;
+	memcpy(ind.page_id, a->b.hs[0].port_id, 7);
+	ind.page_id_len = 7;
+	return dect_base_time_page_response(&a->b, -1, &ind);
+}
+
+/* DECT 1 was paged for a notice, and its turn is over. While a call pages, its answer is the call's; without one, the notice's. */
+static void test_a_calls_page_response_is_not_the_notices(void)
+{
+	struct notice_air a;
+	int call;
+
+	for (call = 0; call < 2; call++) {
+		both_missed_a_call(&a, 0, 0, 0, 0);
+		notice_air_run(&a, 1000, 4500);
+		CHECK_EQ(a.b.tu.target, 1);
+		dect_base_conn_up(&a.b, 1, 4500);
+		a.b.ring.state = call ? DECT_BASE_RING_WAIT_PAGE_RESP : DECT_BASE_RING_IDLE;
+		CHECK_EQ(notice_page_answered(&a), !call);
+	}
+	/* nor after a call that came between the page and the answer */
+	notice_air_init(&a, 1);
+	a.answers[0] = 0;
+	dect_base_missed_due(&a.b, 0, 1, 1);
+	notice_air_run(&a, 1000, 1500);
+	a.b.ic.st = DECT_BASE_IC_PAGING;
+	notice_air_run(&a, 1500, 2000);
+	a.b.ic.st = DECT_BASE_IC_IDLE;
+	dect_base_conn_up(&a.b, 1, 2000);
+	CHECK_EQ(notice_page_answered(&a), 0);
+	log_all[0] = logged[0] = '\0';
+	n_sent = 0;
+}
+
+/* One handset: its pages are 3 s apart with nothing between them, and after a call they start again. */
+static void test_a_single_absent_handset_is_paged_as_before(void)
+{
+	struct notice_air a;
+
+	notice_air_init(&a, 1);
+	a.answers[0] = 0;
+	dect_base_missed_due(&a.b, 0, 1, 1);
+	notice_air_run(&a, 1000, 7500);
+	CHECK_EQ(a.pages[0], 3u);
+	CHECK_EQ(a.min_gap[0], DECT_BASE_TIME_PAGE_MS);
+	CHECK_EQ(a.page_at[0], 7000u);
+	a.b.ic.st = DECT_BASE_IC_PAGING;
+	notice_air_run(&a, 7500, 12000);
+	CHECK_EQ(a.pages[0], 3u);
+	a.b.ic.st = DECT_BASE_IC_IDLE;
+	notice_air_run(&a, 12000, 61000);
+	CHECK_EQ(a.pages[0], 3u + 5u);
+	CHECK_EQ(a.page_at[0], 24000u);
+	CHECK_EQ(a.b.tu.in_round, 0);
+	CHECK_EQ(a.b.page_want, 0u);
+}
+
+/*
+ * The round that sends the date and time to everyone: one handset after the other, an absent one has all its pages first, as
+ * before. Only a handset that also has a notice due does not wait for that.
+ */
+static void test_the_time_round_keeps_its_order(void)
+{
+	struct notice_air a;
+	int notice;
+
+	for (notice = 0; notice < 2; notice++) {
+		notice_air_init(&a, 3);
+		a.b.cfg.time_every_min = 1;
+		a.b.tu.next_round = 1000;
+		a.answers[0] = 0;
+		if (notice)
+			dect_base_missed_due(&a.b, 2, 1, 1);
+		notice_air_run(&a, 1000, 50000);
+		paged_within_bounds(&a);
+		CHECK_EQ(a.pages[0], 5u);
+		CHECK_EQ(a.pages[1], 1u);
+		CHECK_EQ(a.pages[2], 1u);
+		CHECK_EQ(a.dated[0], 0u);
+		CHECK_EQ(a.dated[1], 1u);
+		CHECK_EQ(a.dated[2], 1u);
+		CHECK_EQ(a.told[2], notice ? 1u : 0u);
+		if (notice)
+			CHECK(a.told_at[2] < 5500);
+		else
+			CHECK_EQ(a.first_at[1], 16100u);
+	}
+	logged[0] = '\0';
+}
+
 /* The same answer to a handset on a side link, once per check-in: another one holds the main link (issue #22). */
 static void test_suota_answer_on_a_side_link(void)
 {
@@ -353,6 +703,13 @@ int main(void)
 	test_an_unproved_handset_is_not_seen();
 	test_verbose_logs_a_side_link();
 	test_progress_in_band_follows_the_profile();
+	test_an_absent_handset_holds_no_notice_back();
+	test_a_notice_during_an_absent_handsets_pages();
+	test_a_late_answer_to_a_notice_page();
+	test_a_late_answer_goes_before_the_next_page();
+	test_a_calls_page_response_is_not_the_notices();
+	test_a_single_absent_handset_is_paged_as_before();
+	test_the_time_round_keeps_its_order();
 	test_suota_answer_once_with_exact_bytes();
 	test_suota_answer_on_a_side_link();
 	dect_base_init(&b);

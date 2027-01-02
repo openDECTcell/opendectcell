@@ -1170,3 +1170,9 @@ dialled while no bridge client is connected ends in {CC-RELEASE} with <<RELEASE-
 are placed first, as before. Off by default: the base then connects such a call itself, as it always did, which bench runs use. dect-stubd has it as `-a bridgeonly`, and
 the service sets it. Also, without a change to the API: `verbose` logs the segments and NWK messages received on a side link, prefixed "side:" (issue #17). Layout change; a host
 that does not set the key sees no change on the air. Tests: `dial-refused.trace`, `test_base.c`.
+
+**164.** dect_base.h, dect_proto.h, 2027-01-02: **an absent handset does not hold the others' notices back.** (161 to 163 belong to other changes, still open.) `dect_base_time_tick()` paged
+the handsets with a notice due one after the other, each with all its pages (`DECT_BASE_TIME_PAGES`, 5, 3 s apart), so one that was off or out of range delayed the notices of those after it by
+15 s (7490, 2026-12-31: a missed call). Now a handset that has not answered a page lets the others with a notice due go first, and then has its next page. It gets as many pages as before, no closer
+together. One that answers late, in another's turn, is visited too. The round for the date and time keeps its order, except that a handset which also has a notice due does not wait for an absent
+one. `struct dect_base_tu`: `pages` and `page_at` are per record, `answered` is a mask; new `turn_paged`, `todo`, `paged`. Layout change; a host does not touch these. Tests: `test_base.c`.

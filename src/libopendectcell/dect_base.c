@@ -3736,11 +3736,60 @@ static int base_clock(struct dect_base *b, struct dect_time *dt, long *off_s)
 	return b->ops && b->ops->clock && b->ops->clock(b->ctx, dt, off_s);
 }
 
+/* The records the round visits: all of them for the date and time, else those with a notice due. */
+static uint32_t time_due(const struct dect_base *b)
+{
+	return b->tu.with_time ? b->tu.todo : b->tu.todo | b->page_want;
+}
+
 /* Done with the current handset: on to the next one. */
 static void time_next(struct dect_base *b)
 {
-	b->tu.st = DECT_BASE_TIME_IDLE;
-	b->tu.next = (unsigned)b->tu.target + 1u;
+	struct dect_base_tu *tu = &b->tu;
+	uint32_t bit = 1u << tu->target;
+
+	tu->st = DECT_BASE_TIME_IDLE;
+	tu->next = (unsigned)tu->target + 1u;
+	tu->pages[tu->target] = 0;
+	tu->page_at[tu->target] = 0;
+	tu->todo &= ~bit;
+	tu->answered &= ~bit;
+}
+
+/* The record whose turn is next: one that has answered late, else the first due one from tu.next on, round the table. -1: none. */
+static int time_pick(struct dect_base *b)
+{
+	uint32_t due = time_due(b);
+	unsigned k, i;
+	int pick = -1;
+
+	for (k = 0; k < b->n_hs; k++) {
+		i = (b->tu.next + k) % b->n_hs;
+		if (!b->loaded[i] || !(due >> i & 1u))
+			continue;
+		if ((b->tu.answered >> i & 1u) && dect_base_link_known(b, (int)i))
+			return (int)i;
+		if (pick < 0)
+			pick = (int)i;
+	}
+	return pick;
+}
+
+/* Record i's turn: a page, if it has no link. Its pages count on. */
+static void time_turn(struct dect_base *b, int i)
+{
+	struct dect_base_tu *tu = &b->tu;
+	struct dect_mm_cfg cfg;
+	struct dect_mm mm;
+
+	tu->target = i;
+	tu->turn_paged = 0;
+	tu->st = DECT_BASE_TIME_PAGING;
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.sub_slot = (uint8_t)dect_base_slot(b, (unsigned)i);
+	tpui_cfg_for_slot(b, cfg.sub_slot, cfg.tpui);
+	dect_mm_init(&mm, &cfg);
+	dect_mm_tpui(&mm, tu->tpui);
 }
 
 void dect_base_time_tick(struct dect_base *b, uint64_t now)
@@ -3774,21 +3823,21 @@ void dect_base_time_tick(struct dect_base *b, uint64_t now)
 		tu->in_round = 1;
 		tu->next = 0;
 		tu->st = DECT_BASE_TIME_IDLE;
+		tu->todo = 0;
+		for (i = 0; tu->with_time && (unsigned)i < b->n_hs; i++)
+			if (b->loaded[i])
+				tu->todo |= 1u << i;
+		tu->paged = tu->answered = 0;
+		memset(tu->pages, 0, sizeof(tu->pages));
+		memset(tu->page_at, 0, sizeof(tu->page_at));
 		if (tu->with_time)
 			dect_base_log(b, "time: update round, every %u min",
 				      b->cfg.time_every_min);
 	}
 
 	if (tu->st == DECT_BASE_TIME_IDLE) {
-		struct dect_mm_cfg cfg;
-		struct dect_mm mm;
-
-		while (tu->next < b->n_hs &&
-		       (!b->loaded[tu->next] ||
-			(!tu->with_time &&
-			 !(b->page_want & (1u << tu->next)))))
-			tu->next++;
-		if (tu->next >= b->n_hs) {
+		i = time_pick(b);
+		if (i < 0) {
 			tu->in_round = 0;
 			if (tu->with_time)
 				dect_base_log(b, "time: update round done");
@@ -3796,16 +3845,7 @@ void dect_base_time_tick(struct dect_base *b, uint64_t now)
 		}
 		if (dect_base_time_busy(b))
 			return;
-		tu->target = (int)tu->next;
-		tu->pages = 0;
-		tu->page_at = now;
-		tu->answered = 0;
-		tu->st = DECT_BASE_TIME_PAGING;
-		memset(&cfg, 0, sizeof(cfg));
-		cfg.sub_slot = (uint8_t)dect_base_slot(b, (unsigned)tu->target);
-		tpui_cfg_for_slot(b, cfg.sub_slot, cfg.tpui);
-		dect_mm_init(&mm, &cfg);
-		dect_mm_tpui(&mm, tu->tpui);
+		time_turn(b, i);
 	}
 	i = tu->target;
 	if (!b->loaded[i]) {		/* deregistered meanwhile */
@@ -3817,6 +3857,7 @@ void dect_base_time_tick(struct dect_base *b, uint64_t now)
 	if (tu->st == DECT_BASE_TIME_PAGING) {
 		if (l) {
 			b->page_want &= ~(1u << i);
+			tu->paged &= ~(1u << i);
 			(void)dect_base_mwi_send(b, l, (unsigned)i);
 			(void)dect_base_missed_send(b, l, (unsigned)i);
 			if (tu->with_time && base_clock(b, &dt, &off_s) &&
@@ -3829,7 +3870,7 @@ void dect_base_time_tick(struct dect_base *b, uint64_t now)
 					      dt.hour, dt.minute, dt.second,
 					      off_s / 3600,
 					      labs(off_s % 3600) / 60,
-					      tu->answered ? "" : " on its link");
+					      tu->answered >> i & 1u ? "" : " on its link");
 			} else if (tu->with_time) {
 				dect_base_log(b, "time: DECT %u: could not queue "
 					      "the date and time",
@@ -3837,7 +3878,7 @@ void dect_base_time_tick(struct dect_base *b, uint64_t now)
 			}
 			dect_base_link_flush(b, l, now);
 			/* a link we paged up is ours to release, sent or not */
-			if (!tu->answered) {
+			if (!(tu->answered >> i & 1u)) {
 				time_next(b);
 				return;
 			}
@@ -3848,11 +3889,15 @@ void dect_base_time_tick(struct dect_base *b, uint64_t now)
 		/* a call or a ring came first: page again later */
 		if (dect_base_time_busy(b)) {
 			tu->st = DECT_BASE_TIME_IDLE;
+			tu->next = (unsigned)i;
+			tu->pages[i] = 0;
+			tu->page_at[i] = 0;
+			tu->paged = 0;		/* an answer after the call may be to the call's page */
 			return;
 		}
-		if (now < tu->page_at)
+		if (now < tu->page_at[i])
 			return;
-		if (tu->pages >= DECT_BASE_TIME_PAGES) {
+		if (tu->pages[i] >= DECT_BASE_TIME_PAGES) {
 			dect_base_log(b, "time: DECT %u did not answer %u pages "
 				      "-- skipped until it reports in",
 				      dect_base_slot(b, (unsigned)i),
@@ -3862,13 +3907,25 @@ void dect_base_time_tick(struct dect_base *b, uint64_t now)
 			time_next(b);
 			return;
 		}
+		/* no answer to its page: those with a notice due first, then its next page */
+		if (tu->turn_paged && (b->page_want & time_due(b) & ~(1u << i))) {
+			tu->next = (unsigned)i + 1u;
+			i = time_pick(b);
+			if (i >= 0)
+				time_turn(b, i);
+			else
+				tu->st = DECT_BASE_TIME_IDLE;
+			return;
+		}
 		/* C-plane only, the TPUI: the deregistration's page */
 		dect_base_page(b, 0x08, tu->tpui);
-		if (!tu->pages)
+		if (!tu->pages[i])
 			dect_base_log(b, "time: DECT %u has no link -- paging it",
 				      dect_base_slot(b, (unsigned)i));
-		tu->pages++;
-		tu->page_at = now + DECT_BASE_TIME_PAGE_MS;
+		tu->pages[i]++;
+		tu->page_at[i] = now + DECT_BASE_TIME_PAGE_MS;
+		tu->turn_paged = 1;
+		tu->paged |= 1u << i;
 		return;
 	}
 
@@ -4607,12 +4664,27 @@ int dect_base_dereg_page_response(struct dect_base *b, int p,
 int dect_base_time_page_response(struct dect_base *b, int p,
 				 const struct dect_link_ind *ind)
 {
-	int i = b->tu.target;
+	struct dect_base_tu *tu = &b->tu;
+	int i = tu->target;
 
-	if (b->tu.st != DECT_BASE_TIME_PAGING || !ind->page_response ||
-	    !dect_base_page_adopt(b, p, ind, i, " (date and time)"))
+	if (!ind->page_response)
 		return 0;
-	b->tu.answered = 1;
+	if (tu->st != DECT_BASE_TIME_PAGING || !dect_base_page_adopt(b, p, ind, i, " (date and time)")) {
+		/* not the one whose turn it is: one paged before it, answering late. While a call pages, the answer may be the call's. */
+		if (!tu->in_round || dect_base_time_busy(b))
+			return 0;
+		for (i = 0; (unsigned)i < b->n_hs; i++)
+			if ((tu->paged >> i & 1u) && dect_base_page_adopt(b, p, ind, i, " (date and time)"))
+				break;
+		if ((unsigned)i >= b->n_hs)
+			return 0;
+		if (!(time_due(b) >> i & 1u))
+			tu->todo |= 1u << i;		/* given up already */
+		/* its turn now, unless the other's link is up */
+		if (tu->st == DECT_BASE_TIME_PAGING && !dect_base_link_known(b, tu->target))
+			time_turn(b, i);
+	}
+	tu->answered |= 1u << i;
 	dect_base_log(b, "time: DECT %u answered the page",
 		      dect_base_slot(b, (unsigned)i));
 	return 1;
